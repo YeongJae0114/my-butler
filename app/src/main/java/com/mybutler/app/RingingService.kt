@@ -1,0 +1,175 @@
+package com.mybutler.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
+import android.util.Log
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class Ringing(val test: Boolean)
+
+/** Plays the chime, then the built-in alarm sound until stopped. Uses no network and no file outside the app. */
+class RingingService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var player: MediaPlayer? = null
+    private var fade = 0f
+    private var previousVolume: Int? = null
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        val request = Ringing(test = intent?.getBooleanExtra(EXTRA_TEST, false) ?: false)
+        val playing = state.value
+        // A real alarm takes over from a test; a backup that arrives while already ringing changes nothing.
+        if (playing == null || (playing.test && !request.test)) {
+            state.value = request
+            if (playing == null) ring()
+            setVolume(intent?.getIntExtra(EXTRA_VOLUME, 100) ?: 100)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun ring() {
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "butler:ringing")
+            .apply { acquire(GIVE_UP_MS + 60_000) }
+        scope.launch {
+            repeat(FADE_STEPS) {
+                fade = (it + 1f) / FADE_STEPS
+                player?.setVolume(fade, fade)
+                delay(FADE_MS / FADE_STEPS)
+            }
+        }
+        scope.launch {
+            // Waits by the clock, not for "chime finished": a broken chime must not hold back the alarm.
+            play(R.raw.chime, loop = false)
+            delay(CHIME_MS)
+            if (!play(R.raw.alarm, loop = true)) playSystemAlarm()
+            vibrate()
+            delay(GIVE_UP_MS - CHIME_MS)
+            stopRinging(this@RingingService)
+        }
+    }
+
+    private fun play(sound: Int, loop: Boolean) = play(Uri.parse("android.resource://$packageName/$sound"), loop)
+
+    private fun play(sound: Uri, loop: Boolean): Boolean {
+        player?.release()
+        player = null
+        val next = MediaPlayer()
+        return try {
+            next.setAudioAttributes(ALARM_AUDIO)
+            next.setDataSource(this, sound)
+            next.isLooping = loop
+            next.setVolume(fade, fade)
+            next.prepare()
+            next.start()
+            player = next
+            true
+        } catch (exception: Exception) {
+            Log.e("RingingService", "Could not play $sound", exception)
+            next.release()
+            false
+        }
+    }
+
+    private fun playSystemAlarm() = play(Settings.System.DEFAULT_ALARM_ALERT_URI, loop = true)
+
+    private fun vibrate() {
+        getSystemService(Vibrator::class.java)
+            ?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 900), 0), ALARM_AUDIO)
+    }
+
+    private fun setVolume(percent: Int) {
+        val audio = getSystemService(AudioManager::class.java)
+        if (previousVolume == null) previousVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        setStream(audio, (max * percent / 100f).roundToInt().coerceIn(1, max))
+    }
+
+    private fun setStream(audio: AudioManager, level: Int) {
+        try {
+            audio.setStreamVolume(AudioManager.STREAM_ALARM, level, 0)
+        } catch (exception: SecurityException) {
+            Log.w("RingingService", "Volume change refused", exception)
+        }
+    }
+
+    private fun notification(): Notification {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, "알람", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) },
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("일어날 시간입니다")
+            .setContentText("눌러서 알람을 끄세요")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setContentIntent(openApp(this))
+            .setFullScreenIntent(openApp(this), true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        player?.release()
+        getSystemService(Vibrator::class.java)?.cancel()
+        previousVolume?.let { setStream(getSystemService(AudioManager::class.java), it) }
+        if (::wakeLock.isInitialized && wakeLock.isHeld) wakeLock.release()
+        state.value = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CHANNEL = "alarm"
+        private const val EXTRA_VOLUME = "volume"
+        private const val EXTRA_TEST = "test"
+        private const val CHIME_MS = 4_000L
+        private const val FADE_MS = 5_000L
+        private const val FADE_STEPS = 50
+        private val ALARM_AUDIO = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        private val state = MutableStateFlow<Ringing?>(null)
+        val current: StateFlow<Ringing?> = state.asStateFlow()
+
+        fun start(context: Context, volume: Int, test: Boolean = false) {
+            context.startForegroundService(
+                Intent(context, RingingService::class.java).putExtra(EXTRA_VOLUME, volume).putExtra(EXTRA_TEST, test),
+            )
+        }
+
+        fun stopRinging(context: Context) {
+            if (state.value?.test == false) Alarms.dismiss()
+            context.stopService(Intent(context, RingingService::class.java))
+        }
+    }
+}
