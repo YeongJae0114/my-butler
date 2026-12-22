@@ -18,7 +18,7 @@ import android.util.Log
  */
 data class SetupCheck(val name: String, val done: Boolean, val problem: String, val detail: String, val fix: Intent)
 
-// ponytail: the design lists the microphone as a fifth item; add it together with voice conversation.
+// The design lists the microphone as a fifth item, but alarms ring without it: it is asked for when Alex is first spoken to.
 @SuppressLint("InlinedApi")
 fun setupChecks(context: Context): List<SetupCheck> {
     val app = Uri.parse("package:${context.packageName}")
@@ -44,7 +44,7 @@ fun setupChecks(context: Context): List<SetupCheck> {
 }
 
 /** Not a phone setting: alarms ring without it, so it only shows up on the clock, after everything else. */
-val NO_SERVER = SetupCheck("서버 연결", false, "서버에 연결되지 않았어요", "알람은 그대로 울려요. 시황을 보려면 연결해 주세요.", Intent())
+val NO_SERVER = SetupCheck("서버 연결", false, "서버에 연결되지 않았어요", "알람은 그대로 울려요. 시황, 브리핑, 대화에 필요해요.", Intent())
 
 fun openSettings(context: Context, intent: Intent) {
     try {

@@ -20,17 +20,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,11 +69,17 @@ private const val CALM = "알람은 그대로 울려요."
 
 val OFFLINE = Talk(Core.Silent, "Offline", "지금은\n대답하기 어려워요", "인터넷이 끊겼어요.", CALM, code = true, buttons = listOf("시계로", "다시 해보기"))
 val DAILY_LIMIT = Talk(Core.Silent, "Daily 50/50", "오늘은 여기까지\n답할 수 있어요", "내일 다시 불러 주세요.", CALM, code = true, buttons = listOf("시계로"))
-val MONTHLY_LIMIT = Talk(Core.Silent, "Budget 3,000 KRW", "이번 달 대화를\n모두 썼어요", "1월 1일부터 다시 답해 드릴게요.", CALM, code = true, buttons = listOf("시계로"))
+fun monthlyLimit(now: ZonedDateTime) = Talk(
+    Core.Silent, "Budget 3,000 KRW", "이번 달 대화를\n모두 썼어요", "${now.plusMonths(1).monthValue}월 1일부터 다시 답해 드릴게요.", CALM, code = true, buttons = listOf("시계로"),
+)
 val NO_MICROPHONE = Talk(Core.Silent, "Mic off", "마이크를 쓸 수 없어\n듣지 못해요", "허용해 주시면 말로 물어보실 수 있어요.", CALM, code = true, buttons = listOf("시계로", "허용하기"))
 
-/** Not in the design: shown until conversation is connected, in the design's own notice layout. */
-val NOT_YET = Talk(Core.Silent, "Not connected", "아직은\n대화할 수 없어요", "음성 대화는 준비하고 있어요.", CALM, code = true, buttons = listOf("서버 연결", "시계로"))
+/** Not in the design: without a server there is nobody to ask. */
+val NOT_CONNECTED = Talk(Core.Silent, "Not connected", "서버에 연결해야\n대화할 수 있어요", "주소와 토큰을 한 번만 넣으면 돼요.", CALM, code = true, buttons = listOf("시계로", "서버 연결"))
+
+/** How a conversation starts, and how it goes on after an answer or the briefing. */
+val ASK = Talk(Core.Listening, "듣고 있어요", "무엇이\n궁금하세요?", "“시장 어때?”처럼 물어보세요.")
+val MORE = Talk(Core.Listening, "듣고 있어요", "더 궁금한 점이\n있으신가요?", "“왜 올랐어?”처럼 물어보세요.", buttons = listOf("괜찮아요"))
 
 /** @param onButton called with the position of the pressed button; the last one is the main one */
 @Composable
@@ -142,20 +142,26 @@ fun WelcomeScreen(checks: List<SetupCheck>, onStart: () -> Unit) = TalkFrame(
 )
 
 /** What to look at while Alex speaks: always exactly one thing. */
-sealed interface Focus
+sealed interface Focus {
+    companion object
+}
 
 data class MarketFocus(val basis: String, val quotes: List<Quote>) : Focus
 
-/** @property points prices through the day, oldest first */
+data class Candle(val open: Float, val high: Float, val low: Float, val close: Float)
+
+/** @property candles one per trading day, oldest first; [from] and [to] name the first and last day */
 data class StockFocus(
-    val name: String, val price: String, val change: Float, val points: List<Float>, val previousClose: Float, val from: String, val to: String, val basis: String,
+    val name: String, val price: String, val change: Float, val candles: List<Candle>, val from: String, val to: String, val basis: String,
 ) : Focus
 
 data class NewsFocus(val title: String, val body: String, val source: String, val age: String, val quote: Quote? = null) : Focus
 
 /** One of the briefing's five parts, [step] counting from 0. */
 @Composable
-fun BriefingScreen(step: Int, time: String, caption: String, focus: Focus, onPause: () -> Unit, onSkip: () -> Unit, onStop: () -> Unit) {
+fun BriefingScreen(
+    step: Int, time: String, caption: String, focus: Focus?, onPause: () -> Unit, onSkip: () -> Unit, onStop: () -> Unit, paused: Boolean = false,
+) {
     val progress = @Composable {
         Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "브리핑 5개 중 ${step + 1}번째" }, Arrangement.spacedBy(4.dp)) {
             repeat(5) { Spacer(Modifier.weight(1f).height(2.dp).background(if (it < step) Tone.muted else if (it == step) Tone.text else Tone.lineStrong)) }
@@ -163,9 +169,9 @@ fun BriefingScreen(step: Int, time: String, caption: String, focus: Focus, onPau
     }
     val controls = @Composable {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            AlexCore(Core.Speaking, 0.7f)
+            AlexCore(if (paused) Core.Waiting else Core.Speaking, 0.7f)
             Spacer(Modifier.weight(1f))
-            IconButton(R.drawable.ic_pause, "잠시 멈추기", onPause)
+            if (paused) IconButton(R.drawable.ic_play, "이어서 듣기", onPause) else IconButton(R.drawable.ic_pause, "잠시 멈추기", onPause)
             IconButton(R.drawable.ic_skip, "다음으로", onSkip)
         }
     }
@@ -176,7 +182,7 @@ fun BriefingScreen(step: Int, time: String, caption: String, focus: Focus, onPau
             Split(
                 Modifier.weight(1f),
                 left = { controls(); Text(caption, style = Type.title); SlideToStop("밀어서 끄기", Modifier.fillMaxWidth(), onStop = onStop) },
-                right = { FocusWide(focus, time) },
+                right = { if (focus != null) FocusWide(focus, time) else Label(time, color = Tone.text) },
             )
         }
     } else {
@@ -185,14 +191,14 @@ fun BriefingScreen(step: Int, time: String, caption: String, focus: Focus, onPau
             Box(Modifier.padding(top = 20.dp, bottom = 20.dp).height(100.dp), Alignment.Center) { controls() }
             Label(time, color = Tone.text)
             Text(caption, Modifier.padding(top = 8.dp), style = Type.title)
-            Box(Modifier.weight(1f), Alignment.Center) { FocusTall(focus) }
+            Box(Modifier.weight(1f), Alignment.Center) { if (focus != null) FocusTall(focus) }
             SlideToStop("밀어서 끄기", Modifier.fillMaxWidth(), onStop = onStop)
         }
     }
 }
 
 @Composable
-fun AnswerScreen(question: String, answer: String, focus: Focus, onQuiet: () -> Unit, onEnd: () -> Unit) {
+fun AnswerScreen(question: String, answer: String, focus: Focus?, onQuiet: () -> Unit, onEnd: () -> Unit) {
     val words = @Composable {
         Column(Modifier.fillMaxWidth()) {
             Text("“$question”", style = Type.body)
@@ -210,7 +216,7 @@ fun AnswerScreen(question: String, answer: String, focus: Focus, onQuiet: () -> 
         Split(
             base.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp),
             left = { AlexCore(Core.Speaking, 0.7f); words(); buttons() },
-            right = { FocusWide(focus, null) },
+            right = { if (focus != null) FocusWide(focus, null) },
         )
     } else {
         Column(base.safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 24.dp)) {
@@ -219,7 +225,7 @@ fun AnswerScreen(question: String, answer: String, focus: Focus, onQuiet: () -> 
                 Text("말하고 있어요", color = Tone.secondary, style = Type.strong)
             }
             words()
-            Box(Modifier.weight(1f), Alignment.Center) { FocusTall(focus) }
+            Box(Modifier.weight(1f), Alignment.Center) { if (focus != null) FocusTall(focus) }
             buttons()
         }
     }
@@ -243,7 +249,7 @@ private fun FocusWide(focus: Focus, time: String?) {
         is StockFocus -> {
             top(focus.name, null)
             Price(focus)
-            DayChart(focus, Modifier.fillMaxWidth().height(150.dp))
+            DailyChart(focus, Modifier.fillMaxWidth().height(150.dp))
             Axis(focus)
         }
         is NewsFocus -> {
@@ -263,7 +269,7 @@ private fun FocusTall(focus: Focus) {
             Gap(6.dp)
             Price(focus)
             Gap(16.dp)
-            DayChart(focus, Modifier.fillMaxWidth().weight(1f, fill = false).height(170.dp))
+            DailyChart(focus, Modifier.fillMaxWidth().weight(1f, fill = false).height(170.dp))
             Gap(16.dp)
             Axis(focus)
         }
@@ -304,32 +310,25 @@ private fun Source(news: NewsFocus) = Row(Modifier.fillMaxWidth().heightIn(min =
     if (news.quote != null) QuoteInline(news.quote)
 }
 
-/** The day's price as one line against yesterday's close. */
+/** Daily candles, red for a day that closed higher than it opened and blue for a lower one, as Korean charts are. */
 @Composable
-private fun DayChart(stock: StockFocus, modifier: Modifier) {
-    val color = if (stock.change < 0) Tone.down else Tone.up
-    val measurer = rememberTextMeasurer()
-    val close = measurer.measure(mixed("전날 종가 %.2f".format(stock.previousClose)), Type.note)
-    Canvas(modifier.semantics { contentDescription = "${stock.name} 하루 흐름, 지금 ${stock.price}" }) {
-        val low = minOf(stock.points.min(), stock.previousClose)
-        val span = (maxOf(stock.points.max(), stock.previousClose) - low).coerceAtLeast(0.01f)
-        val y = { price: Float -> size.height * (0.87f - 0.74f * (price - low) / span) }
-        val right = size.width - 12.dp.toPx()
-        val line = Path()
-        stock.points.forEachIndexed { index, price ->
-            val x = right * index / (stock.points.size - 1).coerceAtLeast(1)
-            if (index == 0) line.moveTo(x, y(price)) else line.lineTo(x, y(price))
+private fun DailyChart(stock: StockFocus, modifier: Modifier) {
+    if (stock.candles.isEmpty()) {
+        Box(modifier, Alignment.Center) { Text("일봉을 가져오지 못했어요", style = Type.note) }
+        return
+    }
+    Canvas(modifier.semantics { contentDescription = "${stock.name} 일봉 차트, ${stock.from}부터 ${stock.to}까지" }) {
+        val low = stock.candles.minOf { it.low }
+        val span = (stock.candles.maxOf { it.high } - low).coerceAtLeast(0.01f)
+        val y = { price: Float -> size.height * (0.96f - 0.92f * (price - low) / span) }
+        val cell = size.width / stock.candles.size
+        val body = minOf(cell * 0.6f, 12.dp.toPx())
+        stock.candles.forEachIndexed { index, day ->
+            val x = cell * (index + 0.5f)
+            val color = if (day.close > day.open) Tone.up else if (day.close < day.open) Tone.down else Tone.secondary
+            drawLine(color, Offset(x, y(day.high)), Offset(x, y(day.low)), 1.dp.toPx())
+            val top = y(maxOf(day.open, day.close))
+            drawRect(color, Offset(x - body / 2, top), Size(body, (y(minOf(day.open, day.close)) - top).coerceAtLeast(1.dp.toPx())))
         }
-        val area = Path().apply { addPath(line); lineTo(right, size.height); lineTo(0f, size.height); close() }
-        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.3f), Color.Transparent), y(low + span), size.height))
-        val base = y(stock.previousClose)
-        drawLine(Tone.secondary, Offset(0f, base), Offset(size.width, base), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx())))
-        drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
-        val end = Offset(right, y(stock.points.last()))
-        drawCircle(color.copy(alpha = 0.4f), 9.dp.toPx(), end, style = Stroke(1.dp.toPx()))
-        drawCircle(color, 3.5.dp.toPx(), end)
-        // On the side of the line the price is not on.
-        val label = if (stock.change < 0) base - close.size.height - 4.dp.toPx() else base + 4.dp.toPx()
-        drawText(close, topLeft = Offset(size.width - close.size.width, label))
     }
 }

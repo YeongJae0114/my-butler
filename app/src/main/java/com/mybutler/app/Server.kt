@@ -14,7 +14,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -22,6 +25,7 @@ import org.json.JSONObject
 object Server {
     private const val ADDRESS = "address"
     private const val TOKEN = "token"
+    private const val HEARD_ON = "heard_on"
 
     enum class Result { Ok, Refused, Unreachable }
 
@@ -29,6 +33,8 @@ object Server {
     private val answer = MutableStateFlow<MarketAnswer?>(null)
     val market: StateFlow<MarketAnswer?> = answer.asStateFlow()
     private val connection = MutableStateFlow(false)
+    private val loading = Mutex()
+    private var latest: Briefing? = null
 
     /** False until an address and token have worked, and again once the server refuses the token. */
     val connected: StateFlow<Boolean> = connection.asStateFlow()
@@ -52,15 +58,55 @@ object Server {
         load(address, token)
     }
 
-    private suspend fun load(address: String, token: String): Result = try {
-        val (code, body) = withContext(Dispatchers.IO) { get("$address/api/alex/market", token) }
+    /** Today's briefing, or null when it cannot be had. A second caller waits for the first instead of asking again. */
+    suspend fun briefing(): Briefing? = loading.withLock {
+        val token = prefs.getString(TOKEN, null) ?: return null
+        val now = ZonedDateTime.now()
+        latest?.takeIf { it.date == now.toLocalDate() }?.let { return it }
+        // On the first call of a day the server may have to write it first.
+        val result = load(address, token, "briefing", 90_000) { latest = Briefing.fromJson(it, now) }
+        latest.takeIf { result == Result.Ok }
+    }
+
+    /** Null when the server cannot be reached. */
+    suspend fun ask(question: String, previous: List<Exchange>, now: ZonedDateTime): Reply? {
+        val token = prefs.getString(TOKEN, null) ?: return null
+        var reply: Reply? = null
+        load(address, token, "ask", 90_000, questionJson(question, previous)) { reply = Reply.fromJson(it, now) }
+        return reply
+    }
+
+    /** The voice for [text] as MP3, or null when the phone has to speak itself. */
+    suspend fun speech(text: String): ByteArray? {
+        val token = prefs.getString(TOKEN, null) ?: return null
+        return try {
+            val (code, audio) = withContext(Dispatchers.IO) { request("$address/api/alex/speech", token, 12_000, JSONObject().put("text", text).toString()) }
+            audio.takeIf { code == 200 }
+        } catch (exception: IOException) {
+            Log.w("Server", "No voice from the server", exception)
+            null
+        }
+    }
+
+    /** Only the first alarm of a morning is followed by the briefing. */
+    fun briefingDue(now: ZonedDateTime) =
+        connected.value && now.hour in 4..11 && prefs.getString(HEARD_ON, null) != now.toLocalDate().toString()
+
+    fun briefingHeard(now: ZonedDateTime) = prefs.edit().putString(HEARD_ON, now.toLocalDate().toString()).apply()
+
+    // The server may have to ask for four prices first, one after the other.
+    private suspend fun load(address: String, token: String) =
+        load(address, token, "market", 40_000) { answer.value = MarketAnswer.fromJson(it) }
+
+    private suspend fun load(address: String, token: String, what: String, timeoutMs: Int, send: String? = null, keep: (String) -> Unit): Result = try {
+        val (code, body) = withContext(Dispatchers.IO) { request("$address/api/alex/$what", token, timeoutMs, send) }
         when (code) {
-            200 -> { answer.value = MarketAnswer.fromJson(body); connection.value = true; Result.Ok }
+            200 -> { keep(body.decodeToString()); connection.value = true; Result.Ok }
             401 -> { connection.value = false; Result.Refused }
-            else -> { Log.w("Server", "Market prices: HTTP $code"); Result.Unreachable }
+            else -> { Log.w("Server", "$what: HTTP $code"); Result.Unreachable }
         }
     } catch (exception: IOException) {
-        Log.w("Server", "Market prices could not be loaded", exception)
+        Log.w("Server", "$what could not be loaded", exception)
         Result.Unreachable
     } catch (exception: JSONException) {
         // Some other website answered.
@@ -68,17 +114,22 @@ object Server {
         Result.Unreachable
     }
 
-    private fun get(url: String, token: String): Pair<Int, String> {
+    /** @param send JSON to post; without it this only reads */
+    private fun request(url: String, token: String, timeoutMs: Int, send: String?): Pair<Int, ByteArray> {
         val request = URL(url).openConnection() as HttpURLConnection
         try {
             request.connectTimeout = 10_000
-            // The server may have to ask for four prices first, one after the other.
-            request.readTimeout = 40_000
+            request.readTimeout = timeoutMs
             // The token must not follow a redirect to another address.
             request.instanceFollowRedirects = false
             request.setRequestProperty("Authorization", "Bearer $token")
+            if (send != null) {
+                request.doOutput = true
+                request.setRequestProperty("Content-Type", "application/json")
+                request.outputStream.use { it.write(send.encodeToByteArray()) }
+            }
             val code = request.responseCode
-            return code to if (code == 200) request.inputStream.bufferedReader().use { it.readText() } else ""
+            return code to if (code == 200) request.inputStream.use { it.readBytes() } else ByteArray(0)
         } finally {
             request.disconnect()
         }
@@ -91,7 +142,21 @@ fun serverAddress(typed: String): String? {
     return text.takeIf { Regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?", RegexOption.IGNORE_CASE).matches(it) }
 }
 
-data class ServerQuote(val name: String, val currency: String?, val price: Double?, val change: Float?, val asOf: Instant?)
+data class ServerQuote(val name: String, val currency: String?, val price: Double?, val change: Float?, val asOf: Instant?) {
+    fun shown(withChange: Boolean = true) = Quote(name, priceText(price, currency), change.takeIf { withChange })
+
+    companion object {
+        fun fromJson(quote: JSONObject): ServerQuote {
+            fun <T> read(key: String, get: (String) -> T): T? = if (quote.isNull(key)) null else get(key)
+            return ServerQuote(
+                quote.getString("name"), read("currency", quote::getString), read("price", quote::getDouble),
+                read("changePct", quote::getDouble)?.toFloat(), read("asOf", quote::getString)?.let(Instant::parse),
+            )
+        }
+    }
+}
+
+fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
 
 /** The prices as the server sent them; [market] puts them into words for the moment they are looked at. */
 data class MarketAnswer(val session: String, val quotes: List<ServerQuote>) {
@@ -114,7 +179,7 @@ data class MarketAnswer(val session: String, val quotes: List<ServerQuote>) {
         }
         return Market(state, basis, quotes.map { quote ->
             // A change belongs to its day: next to an old price it would be wrong.
-            Quote(quote.name, priceText(quote.price, quote.currency), quote.change.takeIf { quote.asOf?.atZone(now.zone)?.isOld(now) == false })
+            quote.shown(withChange = quote.asOf?.atZone(now.zone)?.isOld(now) == false)
         })
     }
 
@@ -123,21 +188,16 @@ data class MarketAnswer(val session: String, val quotes: List<ServerQuote>) {
     companion object {
         fun fromJson(text: String): MarketAnswer {
             val json = JSONObject(text)
-            val quotes = json.getJSONArray("quotes")
-            return MarketAnswer(json.getString("session"), (0 until quotes.length()).map { index ->
-                val quote = quotes.getJSONObject(index)
-                fun <T> read(key: String, get: (String) -> T): T? = if (quote.isNull(key)) null else get(key)
-                ServerQuote(
-                    quote.getString("name"), read("currency", quote::getString), read("price", quote::getDouble),
-                    read("changePct", quote::getDouble)?.toFloat(), read("asOf", quote::getString)?.let(Instant::parse),
-                )
-            })
+            return MarketAnswer(json.getString("session"), json.getJSONArray("quotes").objects().map(ServerQuote::fromJson))
         }
     }
 }
 
-fun priceText(price: Double?, currency: String?): String =
-    if (price == null) "—" else (if (currency == "USD") "$" else "") + "%,.2f".format(Locale.ROOT, price)
+fun priceText(price: Double?, currency: String?): String = when {
+    price == null -> "—"
+    currency == "KRW" -> "%,.0f원".format(Locale.ROOT, price)
+    else -> (if (currency == "USD") "$" else "") + "%,.2f".format(Locale.ROOT, price)
+}
 
 /** "오늘 05:00", "어제 05:00", or "12월 20일 05:00". */
 fun momentText(moment: ZonedDateTime, now: ZonedDateTime): String {

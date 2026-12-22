@@ -9,6 +9,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlarmTest {
+    @Test
+    fun `the wheel gives the number shown in the middle even when it rests a pixel off`() {
+        assertEquals(7, middleRow(first = 6, offset = 0, rowHeight = 177))
+        assertEquals(7, middleRow(first = 5, offset = 176, rowHeight = 177))
+        assertEquals(7, middleRow(first = 6, offset = 1, rowHeight = 177))
+    }
+
     // 2026-12-22 is a Tuesday.
     private fun at(day: Int, time: String) = ZonedDateTime.parse("2026-12-${day}T$time:00+09:00[Asia/Seoul]")
     private val weekdays = DayOfWeek.entries.filter { it < DayOfWeek.SATURDAY }.toSet()

@@ -1,6 +1,7 @@
 package com.mybutler.app
 
 import java.time.ZonedDateTime
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -31,6 +32,40 @@ class ServerTest {
         assertEquals("", later.state)
         assertEquals("지금은 새로 가져오지 못해요 · 어제 10:05 기준", later.basis)
         assertEquals(listOf(null, null, null), later.quotes.map { it.change })
+    }
+
+    @Test
+    fun `reads the briefing the server sends`() {
+        val briefing = Briefing.fromJson(
+            """{"date":"2026-12-23","parts":[
+                {"step":0,"caption":"12월 23일","speech":"안녕하세요.","focus":null},
+                {"step":2,"caption":"현대차","speech":"현대차입니다.","focus":{"type":"stock","basis":"12월 22일 마감 기준",
+                 "quotes":[{"name":"현대차","currency":"KRW","price":271500,"changePct":1.1,"asOf":"2026-12-22T21:15:00Z"}],
+                 "candles":[{"date":"2026-12-21","open":268000,"high":270000,"low":266500,"close":268500},{"date":"2026-12-22","open":268500,"high":272000,"low":268000,"close":271500}],
+                 "title":null,"body":null,"source":null,"publishedAt":null}},
+                {"step":3,"caption":"소식","speech":"소식입니다.","focus":{"type":"news","basis":null,"quotes":null,"candles":null,
+                 "title":"제목","body":"","source":"한경 증권","publishedAt":"2026-12-22T22:30:00Z"}},
+                {"step":4,"caption":"끝","speech":"끝.","focus":{"type":"later"}}]}""",
+            now,
+        )
+        assertEquals(now.toLocalDate(), briefing.date)
+        assertEquals(listOf(0, 2, 3, 4), briefing.parts.map { it.step })
+        assertEquals(
+            StockFocus("현대차", "271,500원", 1.1f, listOf(Candle(268000f, 270000f, 266500f, 268500f), Candle(268500f, 272000f, 268000f, 271500f)), "12.21", "12.22", "12월 22일 마감 기준"),
+            briefing.parts[1].focus,
+        )
+        assertEquals(NewsFocus("제목", "", "한경 증권", "2시간 전"), briefing.parts[2].focus)
+        assertNull(briefing.parts[3].focus)
+    }
+
+    @Test
+    fun `asks with what was said before and reads the reply`() {
+        val sent = JSONObject(questionJson("왜 올랐어?", List(6) { Exchange("질문 $it", "답 $it") }))
+        assertEquals("왜 올랐어?", sent.getString("question"))
+        assertEquals(listOf("질문 2", "질문 3", "질문 4", "질문 5"), sent.getJSONArray("previous").objects().map { it.getString("question") })
+
+        assertEquals(Reply("DAILY_LIMIT", null, null), Reply.fromJson("""{"state":"DAILY_LIMIT","answer":null,"focus":null}""", now))
+        assertEquals(Reply("ANSWERED", "네.", null), Reply.fromJson("""{"state":"ANSWERED","answer":"네.","focus":null}""", now))
     }
 
     @Test

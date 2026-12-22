@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -81,14 +82,14 @@ private fun Saying(title: String, text: String?) {
     }
 }
 
+/** @param briefing whether [onListen] plays today's briefing; without a server there is only the alarm to listen to */
 @Composable
 fun AlarmsScreen(
     alarms: List<Alarm>, next: ZonedDateTime?, now: ZonedDateTime,
-    onEdit: (Alarm) -> Unit, onToggle: (Alarm, Boolean) -> Unit, onListen: () -> Unit, onBack: () -> Unit,
+    onEdit: (Alarm) -> Unit, onToggle: (Alarm, Boolean) -> Unit, onListen: () -> Unit, onBack: () -> Unit, briefing: Boolean = true,
 ) {
     val buttons: @Composable RowScope.() -> Unit = {
-        // ponytail: the design has "브리핑 듣기" here; swap it in when there is a briefing to hear.
-        PressButton("알람 들어보기", Modifier.weight(1f), onClick = onListen)
+        PressButton(if (briefing) "브리핑 듣기" else "알람 들어보기", Modifier.weight(1f), onClick = onListen)
         PressButton("알람 추가", Modifier.weight(1f), primary = true) { onEdit(Alarm()) }
     }
     if (alarms.isEmpty()) {
@@ -284,6 +285,9 @@ private fun VolumeRuler(volume: Int, onChange: (Int) -> Unit) {
 
 private val WHEEL_ROW = 63.dp
 
+/** The row nearest the middle of three. A wheel may come to rest a pixel early, with a sliver of the row before still showing. */
+fun middleRow(first: Int, offset: Int, rowHeight: Int) = first + 1 + if (offset * 2 > rowHeight) 1 else 0
+
 /** Scroll to choose a number, or press the one above or below; 23 wraps around to 0. */
 @Composable
 private fun Wheel(label: String, range: IntRange, value: Int, onChange: (Int) -> Unit) {
@@ -293,9 +297,10 @@ private fun Wheel(label: String, range: IntRange, value: Int, onChange: (Int) ->
     val scope = rememberCoroutineScope()
     val report = androidx.compose.runtime.rememberUpdatedState(onChange)
     LaunchedEffect(list) {
-        snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }.collect { (first, moving) ->
-            if (!moving) report.value((first + 1) % count)
-        }
+        snapshotFlow {
+            val row = list.layoutInfo.visibleItemsInfo.firstOrNull()?.size
+            if (row == null || list.isScrollInProgress) null else middleRow(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, row)
+        }.collect { if (it != null) report.value(it % count) }
     }
     LazyColumn(
         state = list,
@@ -316,7 +321,7 @@ private fun Wheel(label: String, range: IntRange, value: Int, onChange: (Int) ->
                 Modifier.fillMaxWidth().height(WHEEL_ROW).clickable(interactionSource = null, indication = null) { scope.launch { list.animateScrollToItem(index - 1) } },
                 Alignment.Center,
             ) {
-                TwoDigits(index % count, 62.dp, 58.dp, Modifier.graphicsLayer { scaleX = 1f - 0.7f * away(); scaleY = scaleX; alpha = 1f - (away() * 1.6f).coerceAtMost(1f) })
+                TwoDigits(index % count, 62.dp, 58.dp, Modifier.graphicsLayer { scaleX = 1f - 0.7f * away(); scaleY = scaleX; alpha = 1f - (away() * 1.6f).coerceAtMost(1f); compositingStrategy = CompositingStrategy.ModulateAlpha })
                 Text("%02d".format(index % count), Modifier.graphicsLayer { alpha = ((away() - 0.6f) * 2.5f).coerceIn(0f, 1f) }, Tone.muted, style = Type.data)
             }
         }

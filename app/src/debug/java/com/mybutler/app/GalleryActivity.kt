@@ -71,8 +71,9 @@ private val WATCHED = listOf(Quote("KOSPI", "4,120.35", 0.8f), Quote("NASDAQ", "
 private val INDEXES = MarketFocus(BASIS, listOf(Quote("S&P 500", "6,892.10", 0.3f), Quote("NASDAQ", "23,840.12", 0.4f), Quote("DOW", "48,310.77", 0.2f), Quote("USD/KRW", "1,452.30", -0.3f)))
 private val NVIDIA = StockFocus(
     "NVDA", "\$184.20", 3.2f,
-    listOf(99.2f, 106.5f, 101f, 111.9f, 104.7f, 88.3f, 77.4f, 82.9f, 66.5f, 55.6f, 61f, 46.5f, 51.9f, 37.4f, 26.5f, 33.8f, 19.2f, 22.9f, 10.1f, 1f).map { 184.2f - (it - 1f) * 0.0573f },
-    178.5f, "23:30", "05:00", BASIS,
+    listOf(99.2f, 106.5f, 101f, 111.9f, 104.7f, 88.3f, 77.4f, 82.9f, 66.5f, 55.6f, 61f, 46.5f, 51.9f, 37.4f, 26.5f, 33.8f, 19.2f, 22.9f, 10.1f, 1f)
+        .map { 184.2f - (it - 1f) * 0.25f }.zipWithNext { open, close -> Candle(open, maxOf(open, close) + 1.2f, minOf(open, close) - 1.4f, close) },
+    "11.24", "12.22", "12월 22일 마감 기준",
 )
 private val CHIPS = NewsFocus("새 칩 주문, 예상보다 늘어", "주요 고객사가 내년 물량을 앞당겨 주문하고 있습니다.", "뉴스 출처", "2시간 전", WATCHED[3])
 private val WEEKDAYS = DayOfWeek.entries.take(5).toSet()
@@ -113,7 +114,7 @@ private val SAMPLES: List<Pair<String, @Composable () -> Unit>> = listOf(
     "답이 늦을 때" to { Say(Talk(Core.Thinking, "찾아보고 있어요", "조금 더\n걸리고 있어요", "찾는 대로 말씀드릴게요.")) },
     "안내, 인터넷 끊김" to { Say(OFFLINE) },
     "안내, 하루 50회" to { Say(DAILY_LIMIT) },
-    "안내, 월 3,000원 예산" to { Say(MONTHLY_LIMIT) },
+    "안내, 월 3,000원 예산" to { Say(monthlyLimit(ZonedDateTime.now())) },
     "안내, 마이크 미허용" to { Say(NO_MICROPHONE) },
     "알람 목록" to { List(ALARMS) },
     "알람이 하나도 없음" to { List(emptyList(), null) },
