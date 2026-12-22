@@ -1,5 +1,8 @@
 package com.mybutler.app
 
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Bundle
 import android.view.WindowManager
@@ -40,9 +43,12 @@ private enum class Screen { Welcome, Setup, Clock, Talk, Connect, Briefing, Alar
 
 class MainActivity : ComponentActivity() {
     private var checks by mutableStateOf(emptyList<SetupCheck>())
+    /** "끄기" was pressed on the notification. */
+    private var stopAsked by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) stopAsked = intent.action == ACTION_STOP
         fillScreen()
         volumeControlStream = AudioManager.STREAM_ALARM
         checks = setupChecks(this)
@@ -76,6 +82,20 @@ class MainActivity : ComponentActivity() {
                     val latest = setupChecks(this@MainActivity)
                     if (latest.map { it.done } != checks.map { it.done }) checks = latest
                     delay(1_000 - System.currentTimeMillis() % 1_000)
+                }
+            }
+            val stop = {
+                if (ringing?.test == false && Server.briefingDue(now)) {
+                    Server.briefingHeard(now)
+                    open = Screen.Briefing
+                }
+                RingingService.stopRinging(this)
+            }
+            // After the effect above, which takes a ringing alarm to the clock.
+            LaunchedEffect(stopAsked) {
+                if (stopAsked) {
+                    stopAsked = false
+                    stop()
                 }
             }
             val next = alarms.mapNotNull { it.nextAt }.minOrNull()?.let { Instant.ofEpochMilli(it).atZone(now.zone) }
@@ -170,15 +190,7 @@ class MainActivity : ComponentActivity() {
                             onBack = back,
                         )
                         Screen.Ringing -> RingingScreen(
-                            now, test,
-                            onStop = {
-                                if (!test && Server.briefingDue(now)) {
-                                    Server.briefingHeard(now)
-                                    open = Screen.Briefing
-                                }
-                                RingingService.stopRinging(this@MainActivity)
-                            },
-                            onSnooze = { RingingService.snooze(this@MainActivity) },
+                            now, test, onStop = stop, onSnooze = { RingingService.snooze(this@MainActivity) },
                         )
                     }
                 }
@@ -193,6 +205,11 @@ class MainActivity : ComponentActivity() {
 
     private fun currentMinute(): ZonedDateTime = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES)
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_STOP) stopAsked = true
+    }
+
     override fun onStart() {
         super.onStart()
         onScreen = true
@@ -205,6 +222,12 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val ACTION_STOP = "com.mybutler.app.STOP_AND_OPEN"
+
+        fun stopAlarm(context: Context): PendingIntent = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+
         private const val AWAKE_MS = 15_000L
         private const val MARKET_MS = 5 * 60_000L
         private const val EDITING_MS = 10 * 60_000L

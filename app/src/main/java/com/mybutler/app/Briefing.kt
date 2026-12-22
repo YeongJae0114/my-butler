@@ -19,8 +19,7 @@ import java.time.ZonedDateTime
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-/** @property step which of the five parts this is, from 0; on quiet days some are missing */
-data class BriefingPart(val step: Int, val caption: String, val speech: String, val focus: Focus?)
+data class BriefingPart(val caption: String, val speech: String, val focus: Focus?)
 
 data class Briefing(val date: LocalDate, val parts: List<BriefingPart>) {
     companion object {
@@ -28,7 +27,7 @@ data class Briefing(val date: LocalDate, val parts: List<BriefingPart>) {
             val json = JSONObject(text)
             return Briefing(LocalDate.parse(json.getString("date")), json.getJSONArray("parts").objects().map { part ->
                 BriefingPart(
-                    part.getInt("step"), part.getString("caption"), part.getString("speech"),
+                    part.getString("caption"), part.getString("speech"),
                     if (part.isNull("focus")) null else Focus.fromJson(part.getJSONObject("focus"), now),
                 )
             })
@@ -49,6 +48,7 @@ fun Focus.Companion.fromJson(json: JSONObject, now: ZonedDateTime): Focus? = whe
             label(days.firstOrNull()), label(days.lastOrNull()), json.getString("basis"),
         )
     }
+    "weather" -> WeatherFocus(json.getString("basis"), json.getJSONArray("rows").objects().map { it.getString("label") to it.getString("value") }, json.getString("source"))
     "news" -> NewsFocus(
         json.getString("title"), json.getString("body"), json.getString("source"),
         if (json.isNull("publishedAt")) "" else ageText(Instant.parse(json.getString("publishedAt")), now),
@@ -112,7 +112,7 @@ fun BriefingPlayer(next: ZonedDateTime?, now: ZonedDateTime, onAlarms: () -> Uni
     } else {
         val part = list[index.coerceAtMost(list.lastIndex)]
         BriefingScreen(
-            part.step, clockText(now.hour, now.minute), part.caption, part.focus,
+            index.coerceAtMost(list.lastIndex), list.size, clockText(now.hour, now.minute), part.caption, part.focus,
             onPause = { paused = !paused }, onSkip = { index++ }, onStop = onDone, paused = paused,
         )
     }

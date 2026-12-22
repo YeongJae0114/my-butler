@@ -38,7 +38,7 @@ class ServerTest {
     fun `reads the briefing the server sends`() {
         val briefing = Briefing.fromJson(
             """{"date":"2026-12-23","parts":[
-                {"step":0,"caption":"12월 23일","speech":"안녕하세요.","focus":null},
+                {"step":0,"caption":"날씨","speech":"안녕하세요.","focus":{"type":"weather","basis":"수원 · 06:30 기준","source":"Open-Meteo","rows":[{"label":"지금","value":"-2°"}]}},
                 {"step":2,"caption":"현대차","speech":"현대차입니다.","focus":{"type":"stock","basis":"12월 22일 마감 기준",
                  "quotes":[{"name":"현대차","currency":"KRW","price":271500,"changePct":1.1,"asOf":"2026-12-22T21:15:00Z"}],
                  "candles":[{"date":"2026-12-21","open":268000,"high":270000,"low":266500,"close":268500},{"date":"2026-12-22","open":268500,"high":272000,"low":268000,"close":271500}],
@@ -49,7 +49,7 @@ class ServerTest {
             now,
         )
         assertEquals(now.toLocalDate(), briefing.date)
-        assertEquals(listOf(0, 2, 3, 4), briefing.parts.map { it.step })
+        assertEquals(WeatherFocus("수원 · 06:30 기준", listOf("지금" to "-2°"), "Open-Meteo"), briefing.parts[0].focus)
         assertEquals(
             StockFocus("현대차", "271,500원", 1.1f, listOf(Candle(268000f, 270000f, 266500f, 268500f), Candle(268500f, 272000f, 268000f, 271500f)), "12.21", "12.22", "12월 22일 마감 기준"),
             briefing.parts[1].focus,

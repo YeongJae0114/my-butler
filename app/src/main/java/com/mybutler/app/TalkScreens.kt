@@ -150,6 +150,9 @@ data class MarketFocus(val basis: String, val quotes: List<Quote>) : Focus
 
 data class Candle(val open: Float, val high: Float, val low: Float, val close: Float)
 
+/** @property rows a label and its value, as the server words them */
+data class WeatherFocus(val basis: String, val rows: List<Pair<String, String>>, val source: String) : Focus
+
 /** @property candles one per trading day, oldest first; [from] and [to] name the first and last day */
 data class StockFocus(
     val name: String, val price: String, val change: Float, val candles: List<Candle>, val from: String, val to: String, val basis: String,
@@ -157,14 +160,14 @@ data class StockFocus(
 
 data class NewsFocus(val title: String, val body: String, val source: String, val age: String, val quote: Quote? = null) : Focus
 
-/** One of the briefing's five parts, [step] counting from 0. */
+/** Part [step] of [steps] of the briefing, counting from 0. */
 @Composable
 fun BriefingScreen(
-    step: Int, time: String, caption: String, focus: Focus?, onPause: () -> Unit, onSkip: () -> Unit, onStop: () -> Unit, paused: Boolean = false,
+    step: Int, steps: Int, time: String, caption: String, focus: Focus?, onPause: () -> Unit, onSkip: () -> Unit, onStop: () -> Unit, paused: Boolean = false,
 ) {
     val progress = @Composable {
-        Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "브리핑 5개 중 ${step + 1}번째" }, Arrangement.spacedBy(4.dp)) {
-            repeat(5) { Spacer(Modifier.weight(1f).height(2.dp).background(if (it < step) Tone.muted else if (it == step) Tone.text else Tone.lineStrong)) }
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "브리핑 ${steps}개 중 ${step + 1}번째" }, Arrangement.spacedBy(4.dp)) {
+            repeat(steps) { Spacer(Modifier.weight(1f).height(2.dp).background(if (it < step) Tone.muted else if (it == step) Tone.text else Tone.lineStrong)) }
         }
     }
     val controls = @Composable {
@@ -246,6 +249,11 @@ private fun FocusWide(focus: Focus, time: String?) {
             QuoteTable(Market("", focus.basis, focus.quotes))
             Spacer(Modifier)
         }
+        is WeatherFocus -> {
+            top("Weather", null)
+            WeatherTable(focus)
+            Text(focus.source, style = Type.note)
+        }
         is StockFocus -> {
             top(focus.name, null)
             Price(focus)
@@ -264,6 +272,11 @@ private fun FocusWide(focus: Focus, time: String?) {
 private fun FocusTall(focus: Focus) {
     when (focus) {
         is MarketFocus -> QuoteTable(Market("", focus.basis, focus.quotes))
+        is WeatherFocus -> Column(Modifier.fillMaxWidth()) {
+            WeatherTable(focus)
+            Gap(12.dp)
+            Text(focus.source, style = Type.note)
+        }
         is StockFocus -> Column(Modifier.fillMaxWidth()) {
             Label(focus.name)
             Gap(6.dp)
@@ -281,6 +294,17 @@ private fun FocusTall(focus: Focus) {
             Story(focus)
             Gap(12.dp)
             Source(focus)
+        }
+    }
+}
+
+@Composable
+private fun WeatherTable(weather: WeatherFocus) = Column(Modifier.fillMaxWidth()) {
+    Text(mixed(weather.basis), Modifier.padding(bottom = 10.dp), style = Type.note)
+    weather.rows.forEach { (label, value) ->
+        Row(Modifier.fillMaxWidth().lineAbove().heightIn(min = 36.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = Type.body)
+            Text(mixed(value), color = Tone.text, style = Type.strong)
         }
     }
 }

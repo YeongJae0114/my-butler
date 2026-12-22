@@ -1,5 +1,6 @@
 package com.mybutler.app
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -140,6 +141,8 @@ class RingingService : Service() {
                 NotificationChannel(channel, "알람", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) }
             },
         )
+        // Stopping in the app lets the briefing follow. On a locked phone that would ask for the PIN first, while the alarm goes on.
+        val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(getColor(R.color.wake))
@@ -149,7 +152,7 @@ class RingingService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setContentIntent(openApp(this))
-            .addAction(action("끄기", ACTION_STOP))
+            .addAction(if (locked) action("끄기", ACTION_STOP) else Notification.Action.Builder(null, "끄기", MainActivity.stopAlarm(this)).build())
             .addAction(action("5분 뒤에", ACTION_SNOOZE))
             .apply { if (!quiet) setFullScreenIntent(openApp(this@RingingService), true) }
             .build()

@@ -69,6 +69,9 @@ private val MORNING = ZonedDateTime.parse("2026-12-23T07:00:00+09:00[Asia/Seoul]
 private const val BASIS = "미국 장 마감 전 · 오늘 05:00 기준"
 private val WATCHED = listOf(Quote("KOSPI", "4,120.35", 0.8f), Quote("NASDAQ", "23,840.12", 0.4f), Quote("USD/KRW", "1,452.30", -0.3f), Quote("NVDA", "\$184.20", 3.2f))
 private val INDEXES = MarketFocus(BASIS, listOf(Quote("S&P 500", "6,892.10", 0.3f), Quote("NASDAQ", "23,840.12", 0.4f), Quote("DOW", "48,310.77", 0.2f), Quote("USD/KRW", "1,452.30", -0.3f)))
+private val WEATHER = WeatherFocus(
+    "서울 · 07:00 기준", listOf("지금" to "-2° · 체감 -7°", "최저 / 최고" to "-3° / 6°", "어제보다" to "+4°", "비" to "15–18시 · 70%", "미세먼지" to "나쁨"), "Open-Meteo · CAMS",
+)
 private val NVIDIA = StockFocus(
     "NVDA", "\$184.20", 3.2f,
     listOf(99.2f, 106.5f, 101f, 111.9f, 104.7f, 88.3f, 77.4f, 82.9f, 66.5f, 55.6f, 61f, 46.5f, 51.9f, 37.4f, 26.5f, 33.8f, 19.2f, 22.9f, 10.1f, 1f)
@@ -100,10 +103,11 @@ private val SAMPLES: List<Pair<String, @Composable () -> Unit>> = listOf(
     "시계, 휴장일" to { Clock(TUESDAY.withDayOfMonth(25).withHour(10).withMinute(8), market = Market("Market holiday", "성탄절 휴장 · 직전 마감 기준", WATCHED)) },
     "시계, 폰 설정 확인" to { Clock(problem = checks(false, false, false, false)[0]) },
     "알람 울림" to { RingingScreen(MORNING, false, {}, {}) },
-    "브리핑, 시장" to { BriefingScreen(1, "07:01", "간밤 미국 증시는\n소폭 오르고 있습니다.", INDEXES, {}, {}, {}) },
-    "브리핑, 내 종목" to { BriefingScreen(2, "07:02", "엔비디아는\n3.2%대 상승했습니다.", NVIDIA, {}, {}, {}) },
-    "브리핑, 소식" to { BriefingScreen(3, "07:03", "새 칩 주문이\n크게 늘었습니다.", CHIPS, {}, {}, {}) },
-    "브리핑, 휴장일" to { BriefingScreen(3, "07:01", "오늘은 성탄절이라\n시장이 모두 쉽니다.", NewsFocus("연휴 뒤에 볼 경제 소식", "다음 거래일은 월요일입니다.", "뉴스 출처", "어제"), {}, {}, {}) },
+    "브리핑, 날씨" to { BriefingScreen(1, 8, "07:01", "오늘 비 소식이\n있습니다", WEATHER, {}, {}, {}) },
+    "브리핑, 시장" to { BriefingScreen(2, 8, "07:01", "간밤 미국 증시는\n소폭 오르고 있습니다.", INDEXES, {}, {}, {}) },
+    "브리핑, 내 종목" to { BriefingScreen(4, 8, "07:02", "엔비디아는\n3.2%대 상승했습니다.", NVIDIA, {}, {}, {}) },
+    "브리핑, 소식" to { BriefingScreen(5, 8, "07:03", "새 칩 주문이\n크게 늘었습니다.", CHIPS, {}, {}, {}) },
+    "브리핑, 휴장일" to { BriefingScreen(2, 4, "07:01", "오늘은 성탄절이라\n시장이 모두 쉽니다.", NewsFocus("연휴 뒤에 볼 경제 소식", "다음 거래일은 월요일입니다.", "뉴스 출처", "어제"), {}, {}, {}) },
     "브리핑 뒤 질문 대기" to { Say(Talk(Core.Listening, "듣고 있어요", "더 궁금한 점이\n있으신가요?", "“엔비디아 왜 올랐어?”처럼 물어보세요.", seconds = 12, buttons = listOf("괜찮아요"))) },
     "듣는 중" to { Say(ASKING) },
     "생각하는 중" to { Say(Talk(Core.Thinking, "찾아보고 있어요", "엔비디아 왜 올랐어?")) },
