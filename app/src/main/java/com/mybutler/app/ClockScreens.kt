@@ -77,8 +77,8 @@ data class Quote(val name: String, val price: String, val change: Float?)
  */
 data class Market(val state: String, val basis: String, val quotes: List<Quote>)
 
-/** Until the market data is connected the clock says so, and shows no numbers. */
-val NO_MARKET = Market("", "시황은 아직 연결 전이에요", listOf("KOSPI", "NASDAQ", "USD/KRW", "NVDA").map { Quote(it, "—", null) })
+/** Until the server has answered there are no numbers to show. */
+val NO_MARKET = Market("", "시황을 가져오지 못했어요", listOf("KOSPI", "NASDAQ", "USD/KRW", "NVDA").map { Quote(it, "—", null) })
 
 /** The clock, day and night. Pressing it anywhere calls Alex; at night the first press only turns the light up. */
 @Composable

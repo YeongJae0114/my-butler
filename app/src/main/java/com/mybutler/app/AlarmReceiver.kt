@@ -9,6 +9,7 @@ class ButlerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Alarms.init(this)
+        Server.init(this)
     }
 }
 

@@ -43,6 +43,9 @@ fun setupChecks(context: Context): List<SetupCheck> {
     )
 }
 
+/** Not a phone setting: alarms ring without it, so it only shows up on the clock, after everything else. */
+val NO_SERVER = SetupCheck("서버 연결", false, "서버에 연결되지 않았어요", "알람은 그대로 울려요. 시황을 보려면 연결해 주세요.", Intent())
+
 fun openSettings(context: Context, intent: Intent) {
     try {
         context.startActivity(intent)

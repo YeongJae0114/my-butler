@@ -34,7 +34,7 @@ import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 
-private enum class Screen { Welcome, Setup, Clock, Talk, Alarms, Editor, Ringing }
+private enum class Screen { Welcome, Setup, Clock, Talk, Connect, Alarms, Editor, Ringing }
 
 class MainActivity : ComponentActivity() {
     private var checks by mutableStateOf(emptyList<SetupCheck>())
@@ -87,6 +87,15 @@ class MainActivity : ComponentActivity() {
                     awake = false
                 }
             }
+            val connected by Server.connected.collectAsState()
+            val answer by Server.market.collectAsState()
+            // Not while the prices are hidden at night; the first look in the morning gets new ones.
+            LaunchedEffect(connected, night) {
+                while (connected && !night) {
+                    Server.refresh()
+                    delay(MARKET_MS)
+                }
+            }
             val dark = screen == Screen.Clock && night
             LaunchedEffect(screen, dark) {
                 setBrightness(if (screen == Screen.Ringing) 1f else if (dark) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
@@ -113,11 +122,12 @@ class MainActivity : ComponentActivity() {
                         Screen.Welcome -> WelcomeScreen(checks) { Alarms.welcomed = true; open = Screen.Setup }
                         Screen.Setup -> SetupScreen(checks, fix, onLater = { open = Screen.Clock }, onFirstAlarm = { edit(Alarm()) })
                         Screen.Clock -> IdleScreen(
-                            now, next, night, NO_MARKET, checks.firstOrNull { !it.done },
+                            now, next, night, answer?.market(now) ?: NO_MARKET, checks.firstOrNull { !it.done } ?: NO_SERVER.takeIf { !connected },
                             onPress = { if (night) awake = true else open = Screen.Talk },
-                            onAlarms = { open = Screen.Alarms }, onFix = fix,
+                            onAlarms = { open = Screen.Alarms }, onFix = { if (it === NO_SERVER) open = Screen.Connect else fix(it) },
                         )
-                        Screen.Talk -> TalkScreen(NOT_YET, next, now, onAlarms = { open = Screen.Alarms }) { open = Screen.Clock }
+                        Screen.Talk -> TalkScreen(NOT_YET, next, now, onAlarms = { open = Screen.Alarms }) { open = if (it == 0) Screen.Connect else Screen.Clock }
+                        Screen.Connect -> ConnectScreen(Server.address, Server::connect, onDone = { open = Screen.Clock }, onBack = back)
                         Screen.Alarms -> {
                             AlarmsScreen(
                                 alarms, next, now, onEdit = edit, onToggle = { alarm, on -> Alarms.setEnabled(alarm.id, on) },
@@ -167,6 +177,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val AWAKE_MS = 15_000L
+        private const val MARKET_MS = 5 * 60_000L
         private const val EDITING_MS = 10 * 60_000L
 
         /** Whether the user can see the app right now. False while the phone's screen is off. */
