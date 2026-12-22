@@ -8,6 +8,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.LaunchedEffect
@@ -15,8 +21,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,84 +34,116 @@ import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 
-val Cream = Color(0xFFF3E9DA)
-val Apricot = Color(0xFFF0A868)
-val Ink = Color(0xFF10142A)
-val Panel = Color(0xFF1C2140)
-
-private val ButlerColors = darkColorScheme(
-    primary = Apricot,
-    onPrimary = Ink,
-    background = Ink,
-    onBackground = Cream,
-    surface = Ink,
-    onSurface = Cream,
-    surfaceVariant = Panel,
-    onSurfaceVariant = Color(0xFFB9B6C6),
-    surfaceContainerHighest = Color(0xFF2A3056),
-    outline = Color(0xFF7D80A0),
-    error = Color(0xFFFF9C8C),
-)
+private enum class Screen { Welcome, Setup, Clock, Talk, Alarms, Editor, Ringing }
 
 class MainActivity : ComponentActivity() {
-    private var issues by mutableStateOf(emptyList<SetupIssue>())
+    private var checks by mutableStateOf(emptyList<SetupCheck>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        fillScreen()
         volumeControlStream = AudioManager.STREAM_ALARM
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
-        }
+        checks = setupChecks(this)
         setContent {
             val alarms by Alarms.all.collectAsState()
             val ringing by RingingService.current.collectAsState()
-            var editing by rememberSaveable { mutableStateOf(false) }
+            var open by rememberSaveable { mutableStateOf(if (Alarms.welcomed) Screen.Clock else Screen.Welcome) }
+            var draft by remember { mutableStateOf(Alarm()) }
+            var deleting by remember { mutableStateOf<Alarm?>(null) }
             var awake by rememberSaveable { mutableStateOf(false) }
+            // Remembered, so the wording does not flip while the ringing screen fades out.
+            var test by remember { mutableStateOf(false) }
+            LaunchedEffect(ringing) {
+                ringing?.let {
+                    test = it.test
+                    // Whatever was left open last night, the morning goes on at the clock.
+                    if (!it.test) {
+                        deleting = null
+                        open = Screen.Clock
+                    }
+                }
+            }
             val now by produceState(currentMinute()) {
                 while (true) {
                     value = currentMinute()
-                    // Intents never compare equal, so compare titles to avoid redrawing every second.
-                    val latest = setupIssues(this@MainActivity)
-                    if (latest.map { it.title } != issues.map { it.title }) issues = latest
+                    // Intents never compare equal, so compare what is done to avoid redrawing every second.
+                    val latest = setupChecks(this@MainActivity)
+                    if (latest.map { it.done } != checks.map { it.done }) checks = latest
                     delay(1_000 - System.currentTimeMillis() % 1_000)
                 }
             }
             val next = alarms.mapNotNull { it.nextAt }.minOrNull()?.let { Instant.ofEpochMilli(it).atZone(now.zone) }
-            val night = isNight(now.toLocalDateTime(), next?.toLocalDateTime())
-            val dark = night && !awake && !editing && ringing == null
+            val night = isNight(now.toLocalDateTime(), next?.toLocalDateTime()) && !awake
+            val screen = if (ringing != null) Screen.Ringing else open
 
-            LaunchedEffect(awake, editing) {
-                if (editing) {
-                    // Left open by mistake, the bright settings would stay on all night.
-                    delay(EDITING_MS)
-                    editing = false
+            LaunchedEffect(awake, open) {
+                if (open != Screen.Clock) {
+                    // Left open by mistake, a bright page would stay on all night.
+                    delay(if (open == Screen.Talk) AWAKE_MS else EDITING_MS)
+                    deleting = null
+                    open = Screen.Clock
                 } else if (awake) {
                     delay(AWAKE_MS)
                     awake = false
                 }
             }
-            LaunchedEffect(dark, ringing != null) {
-                setBrightness(if (ringing != null) 1f else if (dark) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+            val dark = screen == Screen.Clock && night
+            LaunchedEffect(screen, dark) {
+                setBrightness(if (screen == Screen.Ringing) 1f else if (dark) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+            }
+            val fix = { check: SetupCheck -> openSettings(this, check.fix) }
+            val edit = { alarm: Alarm -> draft = alarm; open = Screen.Editor }
+            val back = {
+                when {
+                    // A bedside clock has nowhere to go back to, and a ringing alarm must be stopped on purpose.
+                    ringing != null -> Unit
+                    deleting != null -> deleting = null
+                    open == Screen.Welcome -> Unit
+                    open == Screen.Editor -> open = Screen.Alarms
+                    else -> open = Screen.Clock
+                }
             }
 
-            MaterialTheme(colorScheme = ButlerColors) {
-                when {
-                    ringing != null -> RingingScreen(now, ringing?.test == true) { RingingService.stopRinging(this) }
-                    editing -> AlarmsScreen(
-                        alarms, issues, now,
-                        onTest = { RingingService.start(this, it, test = true) },
-                        onFix = { openSettings(this, it) },
-                        onClose = { editing = false },
-                    )
-                    dark -> NightClock(now, next) { awake = true }
-                    else -> DayClock(now, next, issues.size) { editing = true }
+            MaterialTheme(darkColorScheme(primary = Tone.text, background = Color.Black, surface = Color.Black, onSurface = Tone.text)) {
+                AnimatedContent(
+                    screen, Modifier.background(Color.Black),
+                    transitionSpec = { fadeIn(tween(350, delayMillis = 150)) togetherWith fadeOut(tween(150)) }, label = "screen",
+                ) { shown ->
+                    when (shown) {
+                        Screen.Welcome -> WelcomeScreen(checks) { Alarms.welcomed = true; open = Screen.Setup }
+                        Screen.Setup -> SetupScreen(checks, fix, onLater = { open = Screen.Clock }, onFirstAlarm = { edit(Alarm()) })
+                        Screen.Clock -> IdleScreen(
+                            now, next, night, NO_MARKET, checks.firstOrNull { !it.done },
+                            onPress = { if (night) awake = true else open = Screen.Talk },
+                            onAlarms = { open = Screen.Alarms }, onFix = fix,
+                        )
+                        Screen.Talk -> TalkScreen(NOT_YET, next, now, onAlarms = { open = Screen.Alarms }) { open = Screen.Clock }
+                        Screen.Alarms -> {
+                            AlarmsScreen(
+                                alarms, next, now, onEdit = edit, onToggle = { alarm, on -> Alarms.setEnabled(alarm.id, on) },
+                                onListen = {
+                                    val volume = alarms.filter { it.nextAt != null }.minByOrNull { it.nextAt!! }?.volume ?: Alarm().volume
+                                    RingingService.start(this@MainActivity, volume, test = true)
+                                },
+                                onBack = back,
+                            )
+                            deleting?.let { alarm ->
+                                DeleteSheet(alarm, now, onDelete = { Alarms.delete(alarm.id); deleting = null }, onKeep = { deleting = null })
+                            }
+                        }
+                        Screen.Editor -> AlarmEditor(
+                            draft, onChange = { draft = it },
+                            // Asked over the list, where the alarm can be seen going away.
+                            onDelete = { deleting = alarms.find { it.id == draft.id }; open = Screen.Alarms },
+                            onSave = { Alarms.save(draft); open = Screen.Alarms },
+                            onBack = back,
+                        )
+                        Screen.Ringing -> RingingScreen(
+                            now, test, onStop = { RingingService.stopRinging(this@MainActivity) }, onSnooze = { RingingService.snooze(this@MainActivity) },
+                        )
+                    }
                 }
-                BackHandler(enabled = ringing != null || !editing) {
-                    // A bedside clock has nowhere to go back to, and a ringing alarm must be stopped on purpose.
-                }
+                BackHandler(onBack = back)
             }
         }
     }
@@ -114,8 +154,33 @@ class MainActivity : ComponentActivity() {
 
     private fun currentMinute(): ZonedDateTime = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES)
 
-    private companion object {
-        const val AWAKE_MS = 15_000L
-        const val EDITING_MS = 10 * 60_000L
+    override fun onStart() {
+        super.onStart()
+        onScreen = true
+        RingingService.hushBanner(this)
+    }
+
+    override fun onStop() {
+        onScreen = false
+        super.onStop()
+    }
+
+    companion object {
+        private const val AWAKE_MS = 15_000L
+        private const val EDITING_MS = 10 * 60_000L
+
+        /** Whether the user can see the app right now. False while the phone's screen is off. */
+        var onScreen = false
+            private set
+    }
+}
+
+/** Black to the edges, no system bars, and the screen stays on. */
+fun ComponentActivity.fillScreen() {
+    enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
     }
 }

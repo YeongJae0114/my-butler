@@ -17,6 +17,7 @@ import org.json.JSONArray
 /** The saved alarms and the matching system alarms. Every change goes through [update]. Main thread only. */
 object Alarms {
     private const val KEY = "alarms"
+    private const val WELCOMED = "welcomed"
 
     private lateinit var context: Context
     private lateinit var prefs: SharedPreferences
@@ -59,6 +60,14 @@ object Alarms {
 
     /** One tap stops everything that is ringing, including two alarms set close together. */
     fun dismiss() = update { list, _ -> list.map { it.dismissed() } }
+
+    /** Like [dismiss], but rings again in five minutes. */
+    fun snooze() = update { list, now -> list.map { it.snoozed(now) } }
+
+    /** False until the user has been through the first greeting. */
+    var welcomed: Boolean
+        get() = prefs.getBoolean(WELCOMED, false) || state.value.isNotEmpty()
+        set(value) = prefs.edit().putBoolean(WELCOMED, value).apply()
 
     private fun update(
         ringing: Boolean = RingingService.current.value?.test == false,

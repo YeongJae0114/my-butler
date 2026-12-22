@@ -67,6 +67,18 @@ class AlarmTest {
     }
 
     @Test
+    fun `snoozing rings again in five minutes and then returns to normal`() {
+        val snoozed = Alarm(days = weekdays).armed(at(21, "23:00")).fired(at(22, "07:00")).snoozed(at(22, "07:01"))
+        assertEquals(Wakeups(at(22, "07:06").millis, at(22, "07:09").millis), snoozed.wakeups(at(22, "07:01"), false))
+        assertEquals(snoozed, snoozed.refreshed(at(22, "07:02"), clockChanged = true))
+        assertEquals(at(23, "07:00").millis, snoozed.fired(at(22, "07:06")).dismissed().nextAt)
+
+        val once = Alarm().armed(at(22, "06:00")).fired(at(22, "07:00")).snoozed(at(22, "07:01")).fired(at(22, "07:06"))
+        assertEquals(at(22, "07:06").millis, once.firedAt)
+        assertFalse(once.dismissed().enabled)
+    }
+
+    @Test
     fun `survives saving`() {
         val alarm = Alarm(3, 6, 45, weekdays, 80).armed(at(22, "05:00")).fired(at(22, "06:45"))
         assertEquals(alarm, Alarm.fromJson(org.json.JSONObject(alarm.toJson().toString())))

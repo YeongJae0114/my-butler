@@ -1,3 +1,4 @@
 <resources>
-    <color name="icon_background">#1C2140</color>
+    <color name="icon_background">#000000</color>
+    <color name="wake">#FF6B00</color>
 </resources>

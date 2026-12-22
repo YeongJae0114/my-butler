@@ -13,6 +13,8 @@ const val BACKUP_MS = 3 * 60_000L
 /** Nobody is there: stop ringing. Also the longest delay at which a missed alarm still rings. */
 const val GIVE_UP_MS = 30 * 60_000L
 
+const val SNOOZE_MS = 5 * 60_000L
+
 private const val SOON_MS = 3_000L
 
 /**
@@ -56,6 +58,9 @@ data class Alarm(
         else -> copy(firedAt = null)
     }
 
+    /** Rings again in five minutes. Tomorrow's ring is booked once that one goes off. */
+    fun snoozed(now: ZonedDateTime): Alarm = if (firedAt == null) this else copy(firedAt = null, nextAt = now.millis + SNOOZE_MS)
+
     /** Repairs the state after a reboot, a clock change, or an app start. */
     fun refreshed(now: ZonedDateTime, clockChanged: Boolean = false): Alarm {
         if (!enabled) return this
@@ -65,7 +70,8 @@ data class Alarm(
         return when {
             !current.enabled -> current
             next == null -> current.armed(now)
-            next > now.millis -> if (clockChanged) current.armed(now) else current
+            // Within the snooze time it may be a snoozed alarm, which must not move to tomorrow when the phone syncs its clock.
+            next > now.millis -> if (clockChanged && next - now.millis > SNOOZE_MS) current.armed(now) else current
             now.millis - next < GIVE_UP_MS -> current
             days.isEmpty() -> current.off()
             else -> current.armed(now)

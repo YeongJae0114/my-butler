@@ -28,6 +28,11 @@ class TextsTest {
         assertEquals("월 수", daysText(setOf(DayOfWeek.WEDNESDAY, DayOfWeek.MONDAY)))
         val now = ZonedDateTime.parse("2026-12-22T23:30:00+09:00[Asia/Seoul]")
         assertEquals("내일 07:00", whenText(now.plusMinutes(450), now))
+        assertEquals("내일 수요일 07:00", whenText(now.plusMinutes(450), now, weekday = true))
+        assertEquals("다음 주 화요일 23:00", whenText(now.plusDays(7).minusMinutes(30), now))
+        assertEquals("07:00", badgeText(now.plusMinutes(450), now))
+        assertEquals("목 07:00", badgeText(now.plusMinutes(450 + 1440), now))
+        assertEquals("2026.12.22 Tue", stampText(now.toLocalDate()))
         assertEquals("7시간 30분", untilText(now.plusMinutes(450), now))
         assertEquals("1분", untilText(now.plusSeconds(20), now))
     }

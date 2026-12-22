@@ -3,6 +3,7 @@ package com.mybutler.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
 import android.util.Log
+import java.time.LocalTime
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,14 @@ class RingingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> return START_NOT_STICKY.also { stopRinging(this) }
+            ACTION_SNOOZE -> return START_NOT_STICKY.also { snooze(this) }
+            ACTION_HUSH -> {
+                if (state.value == null) stopSelf() else getSystemService(NotificationManager::class.java).notify(1, notification())
+                return START_NOT_STICKY
+            }
+        }
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         val request = Ringing(test = intent?.getBooleanExtra(EXTRA_TEST, false) ?: false)
         val playing = state.value
@@ -120,21 +130,35 @@ class RingingService : Service() {
     }
 
     private fun notification(): Notification {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "알람", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) },
+        // With the clock already on screen, a banner would only cover the wake-up screen.
+        val quiet = MainActivity.onScreen
+        val channel = if (quiet) QUIET_CHANNEL else CHANNEL
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            if (quiet) {
+                NotificationChannel(channel, "알람 (시계가 켜져 있을 때)", NotificationManager.IMPORTANCE_LOW)
+            } else {
+                NotificationChannel(channel, "알람", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) }
+            },
         )
-        return Notification.Builder(this, CHANNEL)
+        return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("일어날 시간입니다")
-            .setContentText("눌러서 알람을 끄세요")
+            .setColor(getColor(R.color.wake))
+            .setContentTitle("좋은 아침입니다")
+            .setContentText(LocalTime.now().let { "${clockText(it.hour, it.minute)} 알람이에요" })
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setContentIntent(openApp(this))
-            .setFullScreenIntent(openApp(this), true)
+            .addAction(action("끄기", ACTION_STOP))
+            .addAction(action("5분 뒤에", ACTION_SNOOZE))
+            .apply { if (!quiet) setFullScreenIntent(openApp(this@RingingService), true) }
             .build()
     }
+
+    private fun action(label: String, name: String) = Notification.Action.Builder(
+        null, label,
+        PendingIntent.getService(this, 0, Intent(this, RingingService::class.java).setAction(name), PendingIntent.FLAG_IMMUTABLE),
+    ).build()
 
     override fun onDestroy() {
         scope.cancel()
@@ -148,6 +172,10 @@ class RingingService : Service() {
 
     companion object {
         private const val CHANNEL = "alarm"
+        private const val QUIET_CHANNEL = "alarm_on_screen"
+        private const val ACTION_STOP = "com.mybutler.app.STOP"
+        private const val ACTION_SNOOZE = "com.mybutler.app.SNOOZE"
+        private const val ACTION_HUSH = "com.mybutler.app.HUSH"
         private const val EXTRA_VOLUME = "volume"
         private const val EXTRA_TEST = "test"
         private const val CHIME_MS = 4_000L
@@ -169,6 +197,16 @@ class RingingService : Service() {
 
         fun stopRinging(context: Context) {
             if (state.value?.test == false) Alarms.dismiss()
+            context.stopService(Intent(context, RingingService::class.java))
+        }
+
+        /** Takes the banner away once the wake-up screen itself is on screen; the sound goes on. */
+        fun hushBanner(context: Context) {
+            if (state.value != null) context.startService(Intent(context, RingingService::class.java).setAction(ACTION_HUSH))
+        }
+
+        fun snooze(context: Context) {
+            if (state.value?.test == false) Alarms.snooze()
             context.stopService(Intent(context, RingingService::class.java))
         }
     }

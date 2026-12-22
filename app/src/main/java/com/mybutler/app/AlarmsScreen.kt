@@ -1,249 +1,383 @@
 package com.mybutler.app
 
-import android.content.Intent
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.ZonedDateTime
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
+private fun Modifier.page() = fillMaxSize().background(Color.Black).safeDrawingPadding()
+    .padding(horizontal = 24.dp, vertical = if (wide) 20.dp else 24.dp)
+
+@Composable
+fun BackHeader(title: String, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        IconButton(R.drawable.ic_back, "뒤로", onBack)
+        Text(title, Modifier.weight(1f), style = Type.strong)
+        action()
+    }
+}
+
+/** What Alex has to say on a page, in two lines, with a quieter line below. */
+@Composable
+private fun Saying(title: String, text: String?) {
+    Column {
+        Text(title, style = Type.title)
+        if (text != null) Text(mixed(text), Modifier.padding(top = 8.dp), style = Type.body)
+    }
+}
+
+@Composable
 fun AlarmsScreen(
-    alarms: List<Alarm>,
-    issues: List<SetupIssue>,
-    now: ZonedDateTime,
-    onTest: (volume: Int) -> Unit,
-    onFix: (Intent) -> Unit,
-    onClose: () -> Unit,
+    alarms: List<Alarm>, next: ZonedDateTime?, now: ZonedDateTime,
+    onEdit: (Alarm) -> Unit, onToggle: (Alarm, Boolean) -> Unit, onListen: () -> Unit, onBack: () -> Unit,
 ) {
-    var selected by remember { mutableStateOf(alarms.firstOrNull() ?: Alarm()) }
-    BackHandler(onBack = onClose)
-
-    Surface(Modifier.fillMaxSize()) {
-        Row(Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(20.dp)) {
-            Column(Modifier.weight(0.42f).fillMaxHeight()) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    TextButton(onClick = onClose) { Text("시계로 돌아가기") }
-                    TextButton(onClick = { selected = Alarm() }) { Text("새 알람") }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    items(issues, key = { it.title }) { IssueRow(it, onFix) }
-                    if (alarms.isEmpty()) {
-                        item { Text("아직 알람이 없어요. 오른쪽에서 시간을 정하고 저장하세요.", Modifier.padding(12.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                    items(alarms, key = { it.id }) { alarm ->
-                        AlarmRow(alarm, alarm.id == selected.id, onSelect = { selected = alarm })
-                    }
-                }
-            }
-            key(selected.id) {
-                AlarmEditor(
-                    selected, now, onTest,
-                    onSave = { draft -> selected = draft.copy(id = Alarms.save(draft)) },
-                    onDelete = {
-                        Alarms.delete(selected.id)
-                        selected = alarms.firstOrNull { it.id != selected.id } ?: Alarm()
-                    },
-                    modifier = Modifier.weight(0.58f),
-                )
-            }
+    val buttons: @Composable RowScope.() -> Unit = {
+        // ponytail: the design has "브리핑 듣기" here; swap it in when there is a briefing to hear.
+        PressButton("알람 들어보기", Modifier.weight(1f), onClick = onListen)
+        PressButton("알람 추가", Modifier.weight(1f), primary = true) { onEdit(Alarm()) }
+    }
+    if (alarms.isEmpty()) {
+        TalkFrame(
+            header = { BackHeader("알람", onBack) },
+            core = { AlexCore(Core.Waiting) },
+            body = { Box(Modifier.padding(bottom = if (wide) 0.dp else 48.dp)) { Saying("몇 시에\n깨워드릴까요?", "아직 정해 둔 알람이 없어요.") } },
+            footer = { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), content = buttons) },
+            top = if (wide) 20.dp else 24.dp,
+        )
+        return
+    }
+    val saying = @Composable {
+        if (next == null) Saying("켜 둔 알람이\n없어요", "내일은 깨워드리지 않아요.")
+        else Saying("${whenText(next, now)}에\n깨워드릴게요", "${untilText(next, ZonedDateTime.now())} 남았어요")
+    }
+    val list = @Composable { modifier: Modifier ->
+        LazyColumn(modifier) {
+            items(alarms, key = { it.id }) { AlarmRow(it, now, onToggle = { on -> onToggle(it, on) }) { onEdit(it) } }
+        }
+    }
+    if (wide) {
+        Split(
+            Modifier.page(),
+            left = {
+                BackHeader("알람", onBack)
+                saying()
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), content = buttons)
+            },
+            right = { list(Modifier.fillMaxSize()) },
+        )
+    } else {
+        Column(Modifier.page()) {
+            BackHeader("알람", onBack)
+            Gap(32.dp)
+            saying()
+            Gap(32.dp)
+            list(Modifier.weight(1f))
+            Gap(16.dp)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), content = buttons)
         }
     }
 }
 
-@Composable
-private fun IssueRow(issue: SetupIssue, onFix: (Intent) -> Unit) {
-    val click = issue.fix?.let { fix -> Modifier.clickable(onClickLabel = "설정 열기") { onFix(fix) } } ?: Modifier
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Apricot.copy(alpha = 0.14f)).then(click)
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
-        Text(issue.title, color = Apricot, fontWeight = FontWeight.Medium)
-        Text(issue.detail, fontSize = 13.sp)
-    }
-}
+/** The booked ring, which a snooze may have moved, or for an alarm that is off the one it would have. */
+private fun Alarm.upcoming(now: ZonedDateTime) = nextAt?.let { Instant.ofEpochMilli(it).atZone(now.zone) } ?: nextAfter(now)
 
 @Composable
-private fun AlarmRow(alarm: Alarm, selected: Boolean, onSelect: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun AlarmRow(alarm: Alarm, now: ZonedDateTime, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (selected) colors.surfaceContainerHighest else colors.surfaceVariant)
-            .selectable(selected, onClick = onSelect)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        Arrangement.SpaceBetween, Alignment.CenterVertically,
+        Modifier.fillMaxWidth().lineAbove().clickable(onClickLabel = "알람 고치기", onClick = onClick).heightIn(min = 88.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
-        Column {
-            Text(
-                clockText(alarm.hour, alarm.minute),
-                color = if (alarm.enabled) Cream else colors.outline,
-                fontSize = 30.sp, style = TextStyle(fontFeatureSettings = "tnum"),
-            )
-            Text(daysText(alarm.days), color = colors.onSurfaceVariant, fontSize = 14.sp)
+        Column(Modifier.weight(1f)) {
+            Figures(clockText(alarm.hour, alarm.minute), 31.dp, color = if (alarm.enabled) Tone.text else Tone.muted, spacing = -0.03f)
+            val days = daysText(alarm.days)
+            Text(if (alarm.days.isEmpty()) "$days · ${dateText(alarm.upcoming(now).toLocalDate())}" else days, Modifier.padding(top = 12.dp), style = Type.note)
         }
-        Switch(
-            alarm.enabled, onCheckedChange = { Alarms.setEnabled(alarm.id, it) },
-            Modifier.semantics { contentDescription = "${clockText(alarm.hour, alarm.minute)} 알람" },
-        )
+        Box(
+            Modifier.height(48.dp).toggleable(alarm.enabled, role = Role.Switch, onValueChange = onToggle)
+                .semantics { contentDescription = "${clockText(alarm.hour, alarm.minute)} 알람" },
+            Alignment.Center,
+        ) { Image(painterResource(if (alarm.enabled) R.drawable.switch_on else R.drawable.switch_off), null) }
     }
 }
 
+/** Lies over the alarm list and says what will be gone. */
 @Composable
-private fun AlarmEditor(
-    alarm: Alarm,
-    now: ZonedDateTime,
-    onTest: (Int) -> Unit,
-    onSave: (Alarm) -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var draft by remember { mutableStateOf(alarm) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxHeight()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-                Wheel("시", 0..23, draft.hour) { draft = draft.copy(hour = it) }
-                Text(":", Modifier.padding(horizontal = 8.dp), fontSize = 40.sp)
-                Wheel("분", 0..59, draft.minute) { draft = draft.copy(minute = it) }
+fun DeleteSheet(alarm: Alarm, now: ZonedDateTime, onDelete: () -> Unit, onKeep: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0xB8000000)).clickable(interactionSource = null, indication = null, onClickLabel = "그대로 두기", onClick = onKeep), Alignment.BottomCenter) {
+        Column(
+            Modifier.fillMaxWidth().background(Tone.surface).lineAbove(Tone.lineStrong)
+                .clickable(interactionSource = null, indication = null) {}
+                .safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 24.dp),
+        ) {
+            Saying(
+                "${if (alarm.days.isEmpty()) "" else daysText(alarm.days) + " "}${clockText(alarm.hour, alarm.minute)} 알람을\n지울까요?".let { if (wide) it.replace('\n', ' ') else it },
+                if (alarm.enabled) "지우면 ${whenText(alarm.upcoming(now), now)}에는 깨워드리지 않아요." else "지금은 꺼져 있는 알람이에요.",
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 28.dp), Arrangement.spacedBy(8.dp)) {
+                PressButton("지우기", Modifier.weight(1f), onClick = onDelete)
+                PressButton("그대로 두기", Modifier.weight(1f), primary = true, onClick = onKeep)
             }
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+        }
+    }
+}
+
+private val REPEATS = listOf(
+    "한 번" to emptySet(),
+    "평일" to DayOfWeek.entries.take(5).toSet(),
+    "주말" to DayOfWeek.entries.drop(5).toSet(),
+    "매일" to DayOfWeek.entries.toSet(),
+)
+
+@Composable
+fun AlarmEditor(draft: Alarm, onChange: (Alarm) -> Unit, onDelete: () -> Unit, onSave: () -> Unit, onBack: () -> Unit) {
+    val time = ZonedDateTime.now()
+    val header = @Composable {
+        BackHeader(if (draft.id == 0) "알람 추가" else "알람 수정", onBack) {
+            if (draft.id != 0) {
+                Box(Modifier.clickable(role = Role.Button, onClick = onDelete).heightIn(min = 48.dp).padding(start = 12.dp), Alignment.Center) {
+                    Text("지우기", style = Type.body)
+                }
+            }
+        }
+    }
+    val wheels = @Composable {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            Wheel("시", 0..23, draft.hour) { onChange(draft.copy(hour = it)) }
+            Canvas(Modifier.size(8.dp, 36.dp)) {
+                drawCircle(Tone.text, 4.dp.toPx(), Offset(size.width / 2, 4.dp.toPx()))
+                drawCircle(Tone.text, 4.dp.toPx(), Offset(size.width / 2, size.height - 4.dp.toPx()))
+            }
+            Wheel("분", 0..59, draft.minute) { onChange(draft.copy(minute = it)) }
+        }
+    }
+    val repeats = @Composable {
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                REPEATS.forEach { (name, days) -> Choice(name, draft.days == days, Modifier.weight(1f), Role.RadioButton) { onChange(draft.copy(days = days)) } }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (wide) 11.dp else 5.dp)) {
                 DayOfWeek.entries.forEach { day ->
-                    DayToggle(day, day in draft.days, Modifier.weight(1f)) {
-                        draft = draft.copy(days = if (day in draft.days) draft.days - day else draft.days + day)
+                    Choice(day.letter, day in draft.days, Modifier.weight(1f).semantics { contentDescription = "${day.letter}요일" }) {
+                        onChange(draft.copy(days = if (day in draft.days) draft.days - day else draft.days + day))
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("소리 ${draft.volume}%", Modifier.width(88.dp))
-                Slider(
-                    draft.volume / 10f, { draft = draft.copy(volume = it.roundToInt() * 10) },
-                    Modifier.weight(1f).semantics { contentDescription = "소리 크기" }, valueRange = 1f..10f, steps = 8,
-                )
-                TextButton(onClick = { onTest(draft.volume) }) { Text("미리듣기") }
-            }
         }
-        val ring = draft.nextAfter(ZonedDateTime.now().let { if (it.isAfter(now)) it else now })
-        Text(
-            "${daysText(draft.days)} · ${whenText(ring, now)}에 울려요 (${untilText(ring, now)} 뒤)",
-            Modifier.padding(vertical = 8.dp), MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
-        )
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-            if (alarm.id != 0) {
-                OutlinedButton(onClick = { if (confirmDelete) onDelete() else confirmDelete = true }, Modifier.height(52.dp)) {
-                    Text(if (confirmDelete) "한 번 더 누르면 삭제" else "삭제", color = MaterialTheme.colorScheme.error)
+    }
+    val promise = @Composable { Text(mixed("${whenText(draft.nextAfter(time), time, weekday = true)}에 깨워드릴게요"), style = Type.strong) }
+    val volume = @Composable { VolumeRuler(draft.volume) { onChange(draft.copy(volume = it)) } }
+    val save = @Composable { PressButton("저장", Modifier.fillMaxWidth(), primary = true, onClick = onSave) }
+    if (wide) {
+        Split(Modifier.page(), left = { header(); wheels(); promise() }, right = { repeats(); volume(); save() })
+    } else {
+        Column(Modifier.page()) {
+            header()
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // Spread out as in the design; on a short screen it scrolls instead.
+                Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight), Arrangement.SpaceEvenly) {
+                    wheels()
+                    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(24.dp)) { repeats(); volume() }
                 }
             }
-            Button(onClick = { onSave(draft); confirmDelete = false }, Modifier.weight(1f).height(52.dp)) {
-                Text("저장", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            }
+            Gap(16.dp)
+            promise()
+            Gap(16.dp)
+            save()
         }
     }
 }
 
 @Composable
-private fun DayToggle(day: DayOfWeek, on: Boolean, modifier: Modifier, onToggle: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun Choice(label: String, on: Boolean, modifier: Modifier, role: Role = Role.Checkbox, onToggle: () -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
     Box(
-        modifier.height(48.dp).clip(CircleShape).background(if (on) colors.primary else colors.surfaceVariant)
-            .toggleable(on, role = Role.Checkbox) { onToggle() }
-            .semantics { contentDescription = "${day.letter}요일" },
+        modifier.height(48.dp).clip(shape).then(if (on) Modifier.background(Tone.text) else Modifier.border(1.dp, Tone.lineStrong, shape))
+            .toggleable(on, role = role) { onToggle() },
         Alignment.Center,
-    ) {
-        Text(day.letter, Modifier.clearAndSetSemantics {}, color = if (on) colors.onPrimary else colors.onSurfaceVariant, fontWeight = FontWeight.Medium)
+    ) { Text(label, color = if (on) Color.Black else Tone.secondary, style = Type.strong, maxLines = 1) }
+}
+
+/** A ruler from 0 to 100, one mark for every 2. An alarm always keeps at least 10. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VolumeRuler(volume: Int, onChange: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text("목표 볼륨", style = Type.note)
+            Text("$volume", style = Type.data)
+        }
+        Slider(
+            volume.toFloat(), { onChange(((it / 2).roundToInt() * 2).coerceAtLeast(10)) },
+            Modifier.fillMaxWidth().semantics { contentDescription = "목표 볼륨" },
+            valueRange = 0f..100f, thumb = { Spacer(Modifier.size(1.dp, 44.dp)) },
+            track = {
+                Canvas(Modifier.fillMaxWidth().height(44.dp)) {
+                    val step = (size.width - 2.dp.toPx()) / 50
+                    val x = { mark: Float -> 1.dp.toPx() + step * mark }
+                    repeat(51) { mark ->
+                        drawLine(
+                            if (mark * 2 <= volume) Tone.text else Color.White.copy(alpha = 0.22f),
+                            Offset(x(mark.toFloat()), (if (mark % 5 == 0) 14 else 24).dp.toPx()), Offset(x(mark.toFloat()), 36.dp.toPx()), 1.dp.toPx(),
+                        )
+                    }
+                    drawRoundRect(Tone.text, Offset(x(volume / 2f) - 4.dp.toPx(), 6.dp.toPx()), Size(8.dp.toPx(), 36.dp.toPx()), CornerRadius(2.dp.toPx()))
+                }
+            },
+        )
     }
 }
 
-/** Scroll to choose a number; 23 wraps around to 0. */
+private val WHEEL_ROW = 63.dp
+
+/** Scroll to choose a number, or press the one above or below; 23 wraps around to 0. */
 @Composable
 private fun Wheel(label: String, range: IntRange, value: Int, onChange: (Int) -> Unit) {
     val count = range.last + 1
-    val rowHeight = 52.dp
     // Starts in the middle of a very long list, so it scrolls round in both directions.
     val list = rememberLazyListState(count * 500 + value - 1)
     val scope = rememberCoroutineScope()
+    val report = androidx.compose.runtime.rememberUpdatedState(onChange)
     LaunchedEffect(list) {
         snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }.collect { (first, moving) ->
-            if (!moving) onChange((first + 1) % count)
+            if (!moving) report.value((first + 1) % count)
         }
     }
     LazyColumn(
         state = list,
         flingBehavior = rememberSnapFlingBehavior(list),
-        modifier = Modifier.width(96.dp).height(rowHeight * 3).clearAndSetSemantics {
+        modifier = Modifier.width(116.dp).height(WHEEL_ROW * 3).clearAndSetSemantics {
             contentDescription = "$value$label"
             progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), 0f..range.last.toFloat(), range.last - 1)
             setProgress { target -> scope.launch { list.scrollToItem(count * 500 + target.roundToInt() - 1) }; true }
         },
     ) {
         items(count * 1000) { index ->
-            val number = index % count
+            // 0 in the middle row, 1 in the rows above and below.
+            val away = {
+                val row = list.layoutInfo.visibleItemsInfo.find { it.index == index }
+                if (row == null) 1f else (abs(row.offset - row.size).toFloat() / row.size).coerceAtMost(1f)
+            }
             Box(
-                Modifier.fillMaxWidth().height(rowHeight).clickable { scope.launch { list.animateScrollToItem(index - 1) } },
+                Modifier.fillMaxWidth().height(WHEEL_ROW).clickable(interactionSource = null, indication = null) { scope.launch { list.animateScrollToItem(index - 1) } },
                 Alignment.Center,
             ) {
-                Text(
-                    "%02d".format(number),
-                    color = if (number == value) Cream else MaterialTheme.colorScheme.outline,
-                    fontSize = if (number == value) 42.sp else 26.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+                TwoDigits(index % count, 62.dp, 58.dp, Modifier.graphicsLayer { scaleX = 1f - 0.7f * away(); scaleY = scaleX; alpha = 1f - (away() * 1.6f).coerceAtMost(1f) })
+                Text("%02d".format(index % count), Modifier.graphicsLayer { alpha = ((away() - 0.6f) * 2.5f).coerceIn(0f, 1f) }, Tone.muted, style = Type.data)
             }
         }
+    }
+}
+
+/** The phone settings alarms depend on. What is left to do comes first. */
+@Composable
+fun SetupScreen(checks: List<SetupCheck>, onFix: (SetupCheck) -> Unit, onLater: () -> Unit, onFirstAlarm: () -> Unit) {
+    val left = checks.count { !it.done }
+    val progress = @Composable {
+        Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Label("Setup ${checks.size - left}/${checks.size}")
+            Text("나중에", Modifier.clickable(role = Role.Button, onClick = onLater).padding(start = 24.dp, top = 12.dp, bottom = 12.dp), style = Type.note)
+        }
+    }
+    val title = if (left == 0) "준비가 끝났어요.\n몇 시에 깨워드릴까요?" else "${countText(left)}만 더\n확인해 주세요"
+    val why = if (left == 0) null else "폰 설정이 끝나야 확실히 깨워드릴 수 있어요."
+    val list = @Composable { Column { checks.sortedBy { it.done }.forEach { CheckRow(it) { onFix(it) } } } }
+    val care = @Composable {
+        Row(Modifier.fillMaxWidth().lineAbove().heightIn(min = if (wide) 40.dp else 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Label("Device care")
+            Text("배터리 80% 보호 권장", color = Tone.text, style = Type.note)
+        }
+    }
+    val begin = @Composable { if (left == 0) PressButton("첫 알람 만들기", Modifier.fillMaxWidth(), primary = true, onClick = onFirstAlarm) }
+    if (wide) {
+        Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp)) {
+            Split(
+                Modifier.weight(1f).padding(bottom = 16.dp),
+                left = {
+                    progress()
+                    Text(title, style = Type.title)
+                    if (why != null) Text(why, style = Type.note) else begin()
+                },
+                right = { Box(Modifier.padding(top = 12.dp).verticalScroll(rememberScrollState())) { list() } },
+            )
+            care()
+        }
+    } else {
+        Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = if (left == 0) 24.dp else 12.dp)) {
+            progress()
+            Gap(20.dp)
+            Saying(title, why)
+            Gap(32.dp)
+            Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { list() }
+            care()
+            if (left == 0) Gap(12.dp)
+            begin()
+        }
+    }
+}
+
+@Composable
+private fun CheckRow(check: SetupCheck, onFix: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().lineBelow().then(if (check.done) Modifier.semantics { contentDescription = "${check.name} 완료" } else Modifier.clickable(onClickLabel = "설정 열기", onClick = onFix))
+            .heightIn(min = 48.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Text(check.name, Modifier.weight(1f), if (check.done) Tone.secondary else Tone.text, style = Type.strong)
+        if (check.done) Image(painterResource(R.drawable.ic_check), null) else Text("열기", style = Type.strong)
     }
 }
