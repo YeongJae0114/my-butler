@@ -79,7 +79,7 @@ val MONTHLY_LIMIT = Talk(Core.Silent, "Budget 3,000 KRW", "이번 달 대화를\
 val NO_MICROPHONE = Talk(Core.Silent, "Mic off", "마이크를 쓸 수 없어\n듣지 못해요", "허용해 주시면 말로 물어보실 수 있어요.", CALM, code = true, buttons = listOf("시계로", "허용하기"))
 
 /** Not in the design: shown until conversation is connected, in the design's own notice layout. */
-val NOT_YET = Talk(Core.Silent, "Not connected", "아직은\n대화할 수 없어요", "음성 대화는 준비하고 있어요.", CALM, code = true, buttons = listOf("시계로"))
+val NOT_YET = Talk(Core.Silent, "Not connected", "아직은\n대화할 수 없어요", "음성 대화는 준비하고 있어요.", CALM, code = true, buttons = listOf("서버 연결", "시계로"))
 
 /** @param onButton called with the position of the pressed button; the last one is the main one */
 @Composable
