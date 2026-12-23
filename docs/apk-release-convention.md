@@ -30,8 +30,8 @@ defaultConfig {
     applicationId = "com.mybutler.app"
     minSdk = 29
     targetSdk = 36
-    versionCode = 4      // 매 배포마다 반드시 +1 (단조 증가, 안드로이드 덮어쓰기 설치 필수 조건)
-    versionName = "0.3.0" // 아래 SemVer 규칙에 따라 증가
+    versionCode = 5       // 매 배포마다 반드시 +1 (단조 증가, 안드로이드 덮어쓰기 설치 필수 조건)
+    versionName = "0.3.1" // 아래 SemVer 규칙에 따라 증가
 }
 ```
 
@@ -59,15 +59,21 @@ defaultConfig {
 
 ## 4. AI 에이전트용 표준 빌드 & 업로드 절차
 
+Google Drive 배포용 APK는 디버그 전용 `Alex 화면 모음` 앱을 제외하고 실제 `Alex` 앱 1개만 설치되도록 **항상 서명된 릴리즈 빌드(`assembleRelease`)**를 사용합니다.
+
+> **서명 키 보안 규칙**:
+> - 로컬 서명 키스토어(`C:\Users\yjl86\.android\my-butler-release.jks`)와 `keystore.properties`는 `.gitignore`로 제외되어 있으며 **절대 Git에 커밋하지 않습니다.**
+> - 항상 같은 서명 키를 유지해야 이후 새 버전 APK를 기존 앱 위로 데이터 손실 없이 업데이트 설치할 수 있습니다(최초 디버그→릴리즈 전환 시에만 기존 디버그 앱을 1회 삭제 후 설치).
+
 새 버전을 배포할 때 아래 순서를 그대로 따릅니다.
 
 1. **버전 갱신**: `app/build.gradle.kts`의 `versionCode` (`+1`)와 `versionName` 수정.
-2. **테스트 및 빌드** (JDK 17 사용):
+2. **테스트 및 릴리즈 APK 빌드** (JDK 17 사용):
    ```powershell
-   .\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+   .\gradlew.bat testDebugUnitTest assembleRelease --no-daemon
    ```
 3. **컨벤션 파일명으로 복사**:
-   - 원본: `app/build/outputs/apk/debug/app-debug.apk`
+   - 원본: `app/build/outputs/apk/release/app-release.apk`
    - 대상 파일명: `my-butler-v<versionName>-b<versionCode>-<YYYYMMDD>.apk`
 4. **Google Drive 업로드**:
    ```powershell
@@ -83,4 +89,5 @@ defaultConfig {
 
 | 버전 (`versionName`) | 빌드 (`versionCode`) | 날짜 (KST) | APK 파일명 | 주요 변경 사항 |
 |---|---|---|---|---|
-| `0.3.0` | `b4` | 2026-12-23 | `my-butler-v0.3.0-b4-20261223.apk` | 앱 내 TTS 음성 설정 화면(`VoiceSettingsScreen`) 추가, Gemini TTS(WAV)/Cloud TTS(MP3) 연동, 음성 요청 타임아웃 20초 보강 |
+| `0.3.0` | `b4` | 2026-12-23 | `my-butler-v0.3.0-b4-20261223.apk` | (디버그 빌드) 앱 내 TTS 음성 설정 화면(`VoiceSettingsScreen`) 추가, Gemini TTS(WAV)/Cloud TTS(MP3) 연동, 음성 요청 타임아웃 20초 보강 |
+| `0.3.1` | `b5` | 2026-12-24 | `my-butler-v0.3.1-b5-20261224.apk` | 서명된 릴리즈 빌드로 전환 (`Alex 화면 모음` 디버그 테스트 앱 제외, 실제 `Alex` 앱 1개만 설치) |
