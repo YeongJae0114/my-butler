@@ -76,16 +76,34 @@ object Server {
         return reply
     }
 
-    /** The voice for [text] as MP3, or null when the phone has to speak itself. */
+    /** The voice for [text] as WAV (Gemini TTS) or MP3 (Cloud TTS), or null when the phone has to speak itself. */
     suspend fun speech(text: String): ByteArray? {
         val token = prefs.getString(TOKEN, null) ?: return null
         return try {
-            val (code, audio) = withContext(Dispatchers.IO) { request("$address/api/alex/speech", token, 12_000, JSONObject().put("text", text).toString()) }
+            val (code, audio) = withContext(Dispatchers.IO) {
+                request("$address/api/alex/speech", token, 20_000, JSONObject().put("text", text).toString())
+            }
             audio.takeIf { code == 200 }
         } catch (exception: IOException) {
             Log.w("Server", "No voice from the server", exception)
             null
         }
+    }
+
+    /** Current server-side TTS settings for this bedside phone, or null if unreachable. */
+    suspend fun voiceSettings(): VoiceSettings? {
+        val token = prefs.getString(TOKEN, null) ?: return null
+        var loaded: VoiceSettings? = null
+        load(address, token, "voice-settings", 15_000) { loaded = VoiceSettings.fromJson(it) }
+        return loaded
+    }
+
+    /** Saves updated TTS settings to the server and returns the persisted values, or null on failure. */
+    suspend fun saveVoiceSettings(update: VoiceSettingsUpdate): VoiceSettings? {
+        val token = prefs.getString(TOKEN, null) ?: return null
+        var saved: VoiceSettings? = null
+        load(address, token, "voice-settings", 15_000, update.toJson(), method = "PUT") { saved = VoiceSettings.fromJson(it) }
+        return saved
     }
 
     /** Only the first alarm of a morning is followed by the briefing. */
@@ -98,8 +116,10 @@ object Server {
     private suspend fun load(address: String, token: String) =
         load(address, token, "market", 40_000) { answer.value = MarketAnswer.fromJson(it) }
 
-    private suspend fun load(address: String, token: String, what: String, timeoutMs: Int, send: String? = null, keep: (String) -> Unit): Result = try {
-        val (code, body) = withContext(Dispatchers.IO) { request("$address/api/alex/$what", token, timeoutMs, send) }
+    private suspend fun load(
+        address: String, token: String, what: String, timeoutMs: Int, send: String? = null, method: String? = null, keep: (String) -> Unit,
+    ): Result = try {
+        val (code, body) = withContext(Dispatchers.IO) { request("$address/api/alex/$what", token, timeoutMs, send, method) }
         when (code) {
             200 -> { keep(body.decodeToString()); connection.value = true; Result.Ok }
             401 -> { connection.value = false; Result.Refused }
@@ -114,14 +134,15 @@ object Server {
         Result.Unreachable
     }
 
-    /** @param send JSON to post; without it this only reads */
-    private fun request(url: String, token: String, timeoutMs: Int, send: String?): Pair<Int, ByteArray> {
+    /** @param send JSON body to send; without it this only reads */
+    private fun request(url: String, token: String, timeoutMs: Int, send: String?, method: String? = null): Pair<Int, ByteArray> {
         val request = URL(url).openConnection() as HttpURLConnection
         try {
             request.connectTimeout = 10_000
             request.readTimeout = timeoutMs
             // The token must not follow a redirect to another address.
             request.instanceFollowRedirects = false
+            request.requestMethod = method ?: if (send != null) "POST" else "GET"
             request.setRequestProperty("Authorization", "Bearer $token")
             if (send != null) {
                 request.doOutput = true
@@ -207,4 +228,64 @@ fun momentText(moment: ZonedDateTime, now: ZonedDateTime): String {
         else -> "${moment.monthValue}월 ${moment.dayOfMonth}일"
     }
     return "$day ${clockText(moment.hour, moment.minute)}"
+}
+
+data class VoiceOption(val name: String, val label: String)
+
+data class VoiceSettings(
+    val enabled: Boolean,
+    val provider: String,
+    val voiceName: String,
+    val stylePrompt: String,
+    val speakingRate: Float,
+    val keyConfigured: Boolean,
+    val monthlyUsedChars: Int,
+    val monthlyLimitChars: Int,
+    val availableVoices: List<VoiceOption>,
+) {
+    companion object {
+        fun fromJson(text: String): VoiceSettings {
+            val json = JSONObject(text)
+            val voices = if (json.has("availableVoices") && !json.isNull("availableVoices")) {
+                json.getJSONArray("availableVoices").objects().map {
+                    VoiceOption(it.getString("name"), it.getString("label"))
+                }
+            } else {
+                listOf(
+                    VoiceOption("Kore", "Kore (차분한 여성)"),
+                    VoiceOption("Aoede", "Aoede (부드러운 여성)"),
+                    VoiceOption("Charon", "Charon (차분한 남성)"),
+                    VoiceOption("Fenrir", "Fenrir (묵직한 남성)"),
+                    VoiceOption("Puck", "Puck (밝은 톤)"),
+                )
+            }
+            return VoiceSettings(
+                enabled = json.optBoolean("enabled", true),
+                provider = json.optString("provider", "GEMINI_TTS"),
+                voiceName = json.optString("voiceName", "Kore"),
+                stylePrompt = if (json.isNull("stylePrompt")) "" else json.optString("stylePrompt", ""),
+                speakingRate = json.optDouble("speakingRate", 1.0).toFloat(),
+                keyConfigured = json.optBoolean("keyConfigured", false),
+                monthlyUsedChars = json.optInt("monthlyUsedChars", 0),
+                monthlyLimitChars = json.optInt("monthlyLimitChars", 900_000),
+                availableVoices = voices,
+            )
+        }
+    }
+}
+
+data class VoiceSettingsUpdate(
+    val enabled: Boolean,
+    val provider: String,
+    val voiceName: String,
+    val stylePrompt: String?,
+    val speakingRate: Double,
+) {
+    fun toJson(): String = JSONObject()
+        .put("enabled", enabled)
+        .put("provider", provider)
+        .put("voiceName", voiceName)
+        .put("stylePrompt", stylePrompt?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        .put("speakingRate", speakingRate)
+        .toString()
 }

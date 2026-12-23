@@ -30,6 +30,8 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
     /** Fetches the voice for something that will be said soon, so that there is no gap. */
     fun prepare(text: String) = fetched.getOrPut(text) { scope.async { Server.speech(text) } }
 
+    fun clearCache() = fetched.clear()
+
     /** Returns when [text] has been spoken; false when it cannot be. Cancelling stops the voice. */
     suspend fun speak(text: String): Boolean {
         val audio = prepare(text).await()

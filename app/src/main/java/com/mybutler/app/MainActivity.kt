@@ -39,7 +39,7 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Screen { Welcome, Setup, Clock, Talk, Connect, Briefing, Alarms, Editor, Ringing }
+private enum class Screen { Welcome, Setup, Clock, Talk, Connect, Briefing, Alarms, Editor, VoiceSettings, Ringing }
 
 class MainActivity : ComponentActivity() {
     private var checks by mutableStateOf(emptyList<SetupCheck>())
@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
                     ringing != null -> Unit
                     deleting != null -> deleting = null
                     open == Screen.Welcome -> Unit
-                    open == Screen.Editor -> open = Screen.Alarms
+                    open == Screen.Editor || open == Screen.VoiceSettings -> open = Screen.Alarms
                     else -> open = Screen.Clock
                 }
             }
@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                             AlarmsScreen(
                                 alarms, next, now, onEdit = edit, onToggle = { alarm, on -> Alarms.setEnabled(alarm.id, on) },
                                 briefing = connected,
+                                onVoiceSettings = if (connected) ({ open = Screen.VoiceSettings }) else null,
                                 onListen = {
                                     if (connected) {
                                         open = Screen.Briefing
@@ -182,6 +183,7 @@ class MainActivity : ComponentActivity() {
                                 DeleteSheet(alarm, now, onDelete = { Alarms.delete(alarm.id); deleting = null }, onKeep = { deleting = null })
                             }
                         }
+                        Screen.VoiceSettings -> VoiceSettingsScreen(onBack = back)
                         Screen.Editor -> AlarmEditor(
                             draft, onChange = { draft = it },
                             // Asked over the list, where the alarm can be seen going away.

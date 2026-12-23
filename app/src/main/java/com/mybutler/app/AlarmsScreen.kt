@@ -86,15 +86,27 @@ private fun Saying(title: String, text: String?) {
 @Composable
 fun AlarmsScreen(
     alarms: List<Alarm>, next: ZonedDateTime?, now: ZonedDateTime,
-    onEdit: (Alarm) -> Unit, onToggle: (Alarm, Boolean) -> Unit, onListen: () -> Unit, onBack: () -> Unit, briefing: Boolean = true,
+    onEdit: (Alarm) -> Unit, onToggle: (Alarm, Boolean) -> Unit, onListen: () -> Unit, onBack: () -> Unit,
+    briefing: Boolean = true, onVoiceSettings: (() -> Unit)? = null,
 ) {
+    val headerAction: @Composable () -> Unit = {
+        if (onVoiceSettings != null) {
+            Box(
+                Modifier.heightIn(min = 40.dp).border(1.dp, Tone.lineStrong, RoundedCornerShape(6.dp))
+                    .clickable(onClick = onVoiceSettings).padding(horizontal = 12.dp, vertical = 8.dp),
+                Alignment.Center,
+            ) {
+                Text("음성 설정", style = Type.note, color = Tone.text)
+            }
+        }
+    }
     val buttons: @Composable RowScope.() -> Unit = {
         PressButton(if (briefing) "브리핑 듣기" else "알람 들어보기", Modifier.weight(1f), onClick = onListen)
         PressButton("알람 추가", Modifier.weight(1f), primary = true) { onEdit(Alarm()) }
     }
     if (alarms.isEmpty()) {
         TalkFrame(
-            header = { BackHeader("알람", onBack) },
+            header = { BackHeader("알람", onBack, action = headerAction) },
             core = { AlexCore(Core.Waiting) },
             body = { Box(Modifier.padding(bottom = if (wide) 0.dp else 48.dp)) { Saying("몇 시에\n깨워드릴까요?", "아직 정해 둔 알람이 없어요.") } },
             footer = { Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), content = buttons) },
@@ -115,7 +127,7 @@ fun AlarmsScreen(
         Split(
             Modifier.page(),
             left = {
-                BackHeader("알람", onBack)
+                BackHeader("알람", onBack, action = headerAction)
                 saying()
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), content = buttons)
             },
@@ -123,7 +135,7 @@ fun AlarmsScreen(
         )
     } else {
         Column(Modifier.page()) {
-            BackHeader("알람", onBack)
+            BackHeader("알람", onBack, action = headerAction)
             Gap(32.dp)
             saying()
             Gap(32.dp)

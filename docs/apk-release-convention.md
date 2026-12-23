@@ -1,0 +1,86 @@
+# APK 버전 관리 및 Google Drive 배포 컨벤션
+
+이 문서는 사람과 AI 에이전트 모두가 동일한 규칙으로 `my-butler`(Alex) APK의 버전을 올리고, 파일명을 짓고, Google Drive에 배포하기 위한 표준 규약입니다.
+
+---
+
+## 1. APK 파일명 규칙
+
+```text
+my-butler-v<MAJOR>.<MINOR>.<PATCH>-b<versionCode>-<YYYYMMDD>.apk
+```
+
+- **앱 식별자**: 항상 소문자 `my-butler` 고정 (공백·한글·언더스코어 금지)
+- **버전 (`v<MAJOR>.<MINOR>.<PATCH>`)**: `app/build.gradle.kts`의 `versionName`과 **정확히 일치**
+- **빌드 번호 (`b<versionCode>`)**: `app/build.gradle.kts`의 `versionCode`와 **정확히 일치**
+- **빌드 날짜 (`<YYYYMMDD>`)**: 한국 시간(KST) 기준 빌드 날짜 8자리
+- **예시**:
+  - `my-butler-v0.3.0-b4-20261223.apk`
+  - `my-butler-v0.4.0-b5-20261224.apk`
+  - 같은 날 핫픽스 재빌드 시에도 `versionCode`를 1 올려 파일명 중복을 방지 (`my-butler-v0.4.1-b6-20261224.apk`)
+
+---
+
+## 2. `app/build.gradle.kts` 버전 올리기 기준
+
+Google Drive에 새 APK를 올리기 전에 반드시 `app/build.gradle.kts`의 `defaultConfig`를 먼저 갱신합니다.
+
+```kotlin
+defaultConfig {
+    applicationId = "com.mybutler.app"
+    minSdk = 29
+    targetSdk = 36
+    versionCode = 4      // 매 배포마다 반드시 +1 (단조 증가, 안드로이드 덮어쓰기 설치 필수 조건)
+    versionName = "0.3.0" // 아래 SemVer 규칙에 따라 증가
+}
+```
+
+| 변경 유형 | `versionName` 증가 | `versionCode` | 예시 |
+|---|---|---|---|
+| **PATCH** (`0.3.0 → 0.3.1`) | 버그 수정, 문구/색상 조정, 타임아웃 보강 | `+1` | 음성 재생 오류 수정 |
+| **MINOR** (`0.3.0 → 0.4.0`) | 새 화면·기능 추가 (하위 호환 유지) | `+1` | TTS 음성 설정 화면 추가 |
+| **MAJOR** (`0.x.x → 1.0.0`) | 정식 1.0 릴리즈 또는 대규모 구조 변경 | `+1` | 정식 배포 전환 |
+
+> **주의**: 안드로이드는 `versionCode`가 이전 설치본보다 낮거나 같으면 업데이트 설치를 거부할 수 있으므로, **같은 `versionName`이라도 재배포할 때는 `versionCode`를 반드시 `+1`** 합니다.
+
+---
+
+## 3. Google Drive 배포 위치 및 규칙
+
+- **대상 폴더명**: `my-butler-apk`
+- **Google Drive 폴더 ID**: `1F7Tzmrkb569tXS2K6ztevxzZS516tK3D`
+- **폴더 URL**: https://drive.google.com/drive/folders/1F7Tzmrkb569tXS2K6ztevxzZS516tK3D
+- **필수 MIME 타입**: `application/vnd.android.package-archive`
+- **보관 정책**:
+  - 이전 버전 APK를 덮어쓰거나 삭제하지 않고 **버전별로 누적 보관**합니다(문제 발생 시 즉시 직전 버전으로 롤백 가능).
+  - 공유 권한은 기본 비공개(소유자 본인 Google 계정 전용)를 유지하며, 공개 링크(`anyone`)로 열지 않습니다.
+
+---
+
+## 4. AI 에이전트용 표준 빌드 & 업로드 절차
+
+새 버전을 배포할 때 아래 순서를 그대로 따릅니다.
+
+1. **버전 갱신**: `app/build.gradle.kts`의 `versionCode` (`+1`)와 `versionName` 수정.
+2. **테스트 및 빌드** (JDK 17 사용):
+   ```powershell
+   .\gradlew.bat testDebugUnitTest assembleDebug --no-daemon
+   ```
+3. **컨벤션 파일명으로 복사**:
+   - 원본: `app/build/outputs/apk/debug/app-debug.apk`
+   - 대상 파일명: `my-butler-v<versionName>-b<versionCode>-<YYYYMMDD>.apk`
+4. **Google Drive 업로드**:
+   ```powershell
+   gdrive mutate upload "<staging-path>\my-butler-v<versionName>-b<versionCode>-<YYYYMMDD>.apk" `
+     --parent 1F7Tzmrkb569tXS2K6ztevxzZS516tK3D `
+     --mime-type "application/vnd.android.package-archive"
+   ```
+5. **히스토리 기록**: 아래 5번 표에 새 버전 한 줄을 추가합니다.
+
+---
+
+## 5. 배포 히스토리
+
+| 버전 (`versionName`) | 빌드 (`versionCode`) | 날짜 (KST) | APK 파일명 | 주요 변경 사항 |
+|---|---|---|---|---|
+| `0.3.0` | `b4` | 2026-12-23 | `my-butler-v0.3.0-b4-20261223.apk` | 앱 내 TTS 음성 설정 화면(`VoiceSettingsScreen`) 추가, Gemini TTS(WAV)/Cloud TTS(MP3) 연동, 음성 요청 타임아웃 20초 보강 |

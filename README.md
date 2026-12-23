@@ -48,6 +48,7 @@ gradlew.bat installDebug
 - Android 10(API 29) 이상. 빌드 도구는 Android Studio 2025.2가 열 수 있는 AGP 8.13에 맞췄습니다.
 - 테스트: `gradlew.bat testDebugUnitTest`
 - 내장 소리 다시 만들기: `node tools/make-sounds.mjs`
+- APK 버전 관리 및 Google Drive 배포 규칙: `docs/apk-release-convention.md`
 
 | 파일 | 역할 |
 |---|---|
@@ -56,7 +57,7 @@ gradlew.bat installDebug
 | `RingingService.kt` | 소리, 진동, 화면 깨우기 |
 | `Look.kt` | 디자인의 색, 글꼴, 공통 부품, 큰 시계 |
 | `AlexCore.kt` | 상태에 따라 모양이 바뀌는 Alex |
-| `ClockScreens.kt`, `AlarmsScreen.kt`, `TalkScreens.kt` | 시계·울림, 알람·준비, 브리핑·대화 화면 |
+| `ClockScreens.kt`, `AlarmsScreen.kt`, `TalkScreens.kt`, `VoiceSettingsScreen.kt` | 시계·울림, 알람·준비, 브리핑·대화, TTS 음성 설정 화면 |
 | `Server.kt`, `ConnectScreen.kt` | 홈페이지 서버와 주고받기, 주소와 토큰 입력 |
 | `Briefing.kt`, `Conversation.kt` | 브리핑 재생, 듣고 묻고 답하는 흐름 |
 | `Speaker.kt`, `Listener.kt` | 소리 내어 읽기, 음성 인식 |
