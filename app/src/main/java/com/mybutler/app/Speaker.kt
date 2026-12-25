@@ -2,6 +2,8 @@ package com.mybutler.app
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class Speaker(context: Context, private val scope: CoroutineScope) {
     // On the alarm volume, like everything in this app: the media volume of a bedside phone may well be zero.
     private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
     private val ready = CompletableDeferred<Boolean>()
     private val engine = TextToSpeech(context.applicationContext) { ready.complete(it == TextToSpeech.SUCCESS) }
     private val fetched = mutableMapOf<String, Deferred<ByteArray?>>()
@@ -40,9 +43,14 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
 
     private suspend fun play(audio: ByteArray): Boolean {
         val player = MediaPlayer()
+        val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(sound)
+            .build()
+        audioManager?.requestAudioFocus(focusRequest)
         return try {
             suspendCancellableCoroutine { waiting ->
                 player.setAudioAttributes(sound)
+                player.setVolume(1.0f, 1.0f)
                 player.setDataSource(Recording(audio))
                 player.setOnPreparedListener { it.start() }
                 player.setOnCompletionListener { waiting.finish(true) }
@@ -54,6 +62,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
             false
         } finally {
             player.release()
+            audioManager?.abandonAudioFocusRequest(focusRequest)
         }
     }
 

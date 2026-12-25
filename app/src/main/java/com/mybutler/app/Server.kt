@@ -81,7 +81,7 @@ object Server {
         val token = prefs.getString(TOKEN, null) ?: return null
         return try {
             val (code, audio) = withContext(Dispatchers.IO) {
-                request("$address/api/alex/speech", token, 20_000, JSONObject().put("text", text).toString())
+                request("$address/api/alex/speech", token, 35_000, JSONObject().put("text", text).toString())
             }
             audio.takeIf { code == 200 }
         } catch (exception: IOException) {
