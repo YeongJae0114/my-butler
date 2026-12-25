@@ -63,34 +63,22 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
 
     var enabled by remember { mutableStateOf(true) }
     var provider by remember { mutableStateOf("GEMINI_TTS") }
-    var voiceName by remember { mutableStateOf("Kore") }
+    var voiceLabel by remember { mutableStateOf("Kore (차분한 여성 · 통일 음성)") }
     var stylePrompt by remember { mutableStateOf("") }
     var speakingRate by remember { mutableFloatStateOf(1.0f) }
     var keyConfigured by remember { mutableStateOf(false) }
     var monthlyUsed by remember { mutableStateOf(0) }
     var monthlyLimit by remember { mutableStateOf(900_000) }
-    var voices by remember {
-        mutableStateOf(
-            listOf(
-                VoiceOption("Kore", "Kore (차분한 여성)"),
-                VoiceOption("Aoede", "Aoede (부드러운 여성)"),
-                VoiceOption("Charon", "Charon (차분한 남성)"),
-                VoiceOption("Fenrir", "Fenrir (묵직한 남성)"),
-                VoiceOption("Puck", "Puck (밝은 톤)"),
-            ),
-        )
-    }
 
     fun applyLoaded(settings: VoiceSettings) {
         enabled = settings.enabled
         provider = settings.provider
-        voiceName = settings.voiceName
         stylePrompt = settings.stylePrompt
         speakingRate = settings.speakingRate.coerceIn(0.75f, 1.35f)
         keyConfigured = settings.keyConfigured
         monthlyUsed = settings.monthlyUsedChars
         monthlyLimit = settings.monthlyLimitChars
-        if (settings.availableVoices.isNotEmpty()) voices = settings.availableVoices
+        settings.availableVoices.firstOrNull()?.let { voiceLabel = it.label }
     }
 
     LaunchedEffect(Unit) {
@@ -110,7 +98,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
 
     fun buildUpdate(): VoiceSettingsUpdate {
         val roundedRate = (speakingRate * 20f).roundToInt() / 20.0
-        return VoiceSettingsUpdate(enabled, provider, voiceName, stylePrompt.trim(), roundedRate)
+        return VoiceSettingsUpdate(enabled, provider, "Kore", stylePrompt.trim(), roundedRate)
     }
 
     val save = {
@@ -178,7 +166,11 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
         ) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                 Text("Google TTS 음성 사용", style = Type.strong)
-                Text(if (enabled) "끄면 휴대폰 기본 음성을 사용해요." else "현재 휴대폰 기본 음성을 사용 중이에요.", style = Type.note)
+                Text(
+                    if (enabled) "Google TTS를 우선 사용하고, 실패할 때만 휴대폰 기본 음성을 사용해요."
+                    else "현재 휴대폰 기본 음성을 사용 중이에요.",
+                    style = Type.note,
+                )
             }
             Box(
                 Modifier.height(48.dp).toggleable(enabled, role = Role.Switch, onValueChange = { enabled = it })
@@ -208,16 +200,17 @@ fun VoiceSettingsScreen(onBack: () -> Unit) {
             }
         }
 
-        // Voice Picker
-        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+        // Unified Voice Card
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             Text("비서 목소리", style = Type.note)
-            voices.forEach { option ->
-                ChoiceChip(
-                    label = option.label,
-                    selected = voiceName == option.name,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { voiceName = option.name },
-                )
+            Column(
+                Modifier.fillMaxWidth().border(1.dp, Tone.lineStrong, RoundedCornerShape(6.dp))
+                    .background(Tone.surface, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                Arrangement.spacedBy(4.dp),
+            ) {
+                Text(voiceLabel, style = Type.strong, color = Tone.text)
+                Text("모든 브리핑과 답변에 동일한 단일 목소리를 사용해요.", style = Type.note)
             }
         }
 

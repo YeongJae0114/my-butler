@@ -97,6 +97,8 @@ fun BriefingPlayer(next: ZonedDateTime?, now: ZonedDateTime, onAlarms: () -> Uni
             onHeard()
         } else if (!paused) {
             // ponytail: the phone's voice cannot pause inside a sentence, so going on repeats the part from its start.
+            // Prepare the current part first so it always gets Google TTS priority before prefetching the next part.
+            speaker.prepare(part.speech)
             parts?.getOrNull(index + 1)?.let { speaker.prepare(it.speech) }
             if (!speaker.speak(part.speech)) delay(3_000L + part.speech.length * 120L)
             delay(BREATH_MS)

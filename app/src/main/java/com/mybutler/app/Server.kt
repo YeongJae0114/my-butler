@@ -81,7 +81,7 @@ object Server {
         val token = prefs.getString(TOKEN, null) ?: return null
         return try {
             val (code, audio) = withContext(Dispatchers.IO) {
-                request("$address/api/alex/speech", token, 35_000, JSONObject().put("text", text).toString())
+                request("$address/api/alex/speech", token, 45_000, JSONObject().put("text", text).toString())
             }
             audio.takeIf { code == 200 }
         } catch (exception: IOException) {
@@ -251,13 +251,7 @@ data class VoiceSettings(
                     VoiceOption(it.getString("name"), it.getString("label"))
                 }
             } else {
-                listOf(
-                    VoiceOption("Kore", "Kore (차분한 여성)"),
-                    VoiceOption("Aoede", "Aoede (부드러운 여성)"),
-                    VoiceOption("Charon", "Charon (차분한 남성)"),
-                    VoiceOption("Fenrir", "Fenrir (묵직한 남성)"),
-                    VoiceOption("Puck", "Puck (밝은 톤)"),
-                )
+                listOf(VoiceOption("Kore", "Kore (통일 비서 음성)"))
             }
             return VoiceSettings(
                 enabled = json.optBoolean("enabled", true),

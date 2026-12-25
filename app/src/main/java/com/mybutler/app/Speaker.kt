@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -37,8 +38,22 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
 
     /** Returns when [text] has been spoken; false when it cannot be. Cancelling stops the voice. */
     suspend fun speak(text: String): Boolean {
-        val audio = prepare(text).await()
-        return withTimeoutOrNull(LONGEST_MS) { (audio != null && play(audio)) || speakWithPhone(text) } ?: false
+        var audio = prepare(text).await()
+        if (audio == null) {
+            // Retry once on transient network/TTS hiccups so Android default TTS is only used when Google TTS truly fails.
+            fetched.remove(text)
+            delay(RETRY_DELAY_MS)
+            audio = Server.speech(text)
+            if (audio != null) fetched[text] = CompletableDeferred(audio)
+        }
+        return withTimeoutOrNull(LONGEST_MS) {
+            if (audio != null && play(audio)) {
+                true
+            } else {
+                Log.w("Speaker", "Google TTS unavailable; falling back to Android default TTS")
+                speakWithPhone(text)
+            }
+        } ?: false
     }
 
     private suspend fun play(audio: ByteArray): Boolean {
@@ -104,6 +119,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
 
     private companion object {
         const val START_MS = 5_000L
+        const val RETRY_DELAY_MS = 800L
         const val LONGEST_MS = 120_000L
     }
 }
