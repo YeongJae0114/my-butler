@@ -87,8 +87,11 @@ class AlarmTest {
 
     @Test
     fun `survives saving`() {
-        val alarm = Alarm(3, 6, 45, weekdays, 80).armed(at(22, "05:00")).fired(at(22, "06:45"))
+        val alarm = Alarm(3, 6, 45, weekdays, 80, label = "출근", snoozeMinutes = 10, autoBriefing = false)
+            .armed(at(22, "05:00")).fired(at(22, "06:45"))
         assertEquals(alarm, Alarm.fromJson(org.json.JSONObject(alarm.toJson().toString())))
         assertEquals(Alarm(id = 1), Alarm.fromJson(org.json.JSONObject(Alarm(id = 1).toJson().toString())))
+        val snoozed10 = alarm.snoozed(at(22, "06:46"))
+        assertEquals(at(22, "06:56").millis, snoozed10.nextAt)
     }
 }

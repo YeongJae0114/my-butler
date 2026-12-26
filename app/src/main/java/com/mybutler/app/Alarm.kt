@@ -30,7 +30,11 @@ data class Alarm(
     val enabled: Boolean = true,
     val nextAt: Long? = null,
     val firedAt: Long? = null,
+    val label: String = "",
+    val snoozeMinutes: Int = 5,
+    val autoBriefing: Boolean = true,
 ) {
+    private val snoozeMs: Long get() = snoozeMinutes.coerceIn(1, 30) * 60_000L
     fun nextAfter(now: ZonedDateTime): ZonedDateTime =
         (0L..7L)
             .map { now.toLocalDate().plusDays(it).atTime(LocalTime.of(hour, minute)).atZone(now.zone) }
@@ -58,8 +62,8 @@ data class Alarm(
         else -> copy(firedAt = null)
     }
 
-    /** Rings again in five minutes. Tomorrow's ring is booked once that one goes off. */
-    fun snoozed(now: ZonedDateTime): Alarm = if (firedAt == null) this else copy(firedAt = null, nextAt = now.millis + SNOOZE_MS)
+    /** Rings again after [snoozeMinutes] minutes. Tomorrow's ring is booked once that one goes off. */
+    fun snoozed(now: ZonedDateTime): Alarm = if (firedAt == null) this else copy(firedAt = null, nextAt = now.millis + snoozeMs)
 
     /** Repairs the state after a reboot, a clock change, or an app start. */
     fun refreshed(now: ZonedDateTime, clockChanged: Boolean = false): Alarm {
@@ -71,7 +75,7 @@ data class Alarm(
             !current.enabled -> current
             next == null -> current.armed(now)
             // Within the snooze time it may be a snoozed alarm, which must not move to tomorrow when the phone syncs its clock.
-            next > now.millis -> if (clockChanged && next - now.millis > SNOOZE_MS) current.armed(now) else current
+            next > now.millis -> if (clockChanged && next - now.millis > snoozeMs) current.armed(now) else current
             now.millis - next < GIVE_UP_MS -> current
             days.isEmpty() -> current.off()
             else -> current.armed(now)
@@ -92,6 +96,9 @@ data class Alarm(
         .put("days", JSONArray(days.map { it.value }))
         .put("volume", volume).put("enabled", enabled)
         .putOpt("nextAt", nextAt).putOpt("firedAt", firedAt)
+        .put("label", label)
+        .put("snoozeMinutes", snoozeMinutes)
+        .put("autoBriefing", autoBriefing)
 
     companion object {
         fun fromJson(json: JSONObject) = Alarm(
@@ -105,6 +112,9 @@ data class Alarm(
             enabled = json.getBoolean("enabled"),
             nextAt = if (json.has("nextAt")) json.getLong("nextAt") else null,
             firedAt = if (json.has("firedAt")) json.getLong("firedAt") else null,
+            label = json.optString("label", ""),
+            snoozeMinutes = json.optInt("snoozeMinutes", 5).coerceIn(1, 30),
+            autoBriefing = json.optBoolean("autoBriefing", true),
         )
     }
 }

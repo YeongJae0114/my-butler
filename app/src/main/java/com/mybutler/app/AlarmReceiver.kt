@@ -10,13 +10,16 @@ class ButlerApp : Application() {
         super.onCreate()
         Alarms.init(this)
         Server.init(this)
+        HistoryStore.init(this)
     }
 }
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_RING -> Alarms.fire(intent.getIntExtra(EXTRA_ID, 0))?.let { RingingService.start(context, it.volume) }
+            ACTION_RING -> Alarms.fire(intent.getIntExtra(EXTRA_ID, 0))?.let {
+                RingingService.start(context, it.volume, test = false, label = it.label, snoozeMinutes = it.snoozeMinutes, autoBriefing = it.autoBriefing)
+            }
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> Alarms.refresh(clockChanged = true)
             // Reboot, app update, or permission change: the system has dropped our alarms.
             else -> Alarms.refresh()

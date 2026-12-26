@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -74,11 +75,13 @@ fun AlexDots(night: Boolean, flat: Boolean, scale: Float = 1f) {
 }
 
 @Composable
-fun AlexCore(core: Core, scale: Float = 1f) = when (core) {
+fun AlexCore(core: Core, scale: Float = 1f, level: Float = 0f) = when (core) {
     Core.Waiting -> AlexDots(night = false, flat = !wide, scale)
     Core.Speaking -> Wave(scale)
-    // ponytail: the ring stands still; let it follow the voice once the microphone is connected.
-    Core.Listening -> Ring(R.drawable.alex_listen, R.drawable.light_listen, 520f, scale)
+    Core.Listening -> {
+        val pulse by animateFloatAsState(1f + level.coerceIn(0f, 1f) * 0.16f, tween(110), label = "voiceLevel")
+        Ring(R.drawable.alex_listen, R.drawable.light_listen, 520f * pulse, scale, zoom = { pulse })
+    }
     Core.Thinking -> {
         val turn by rememberInfiniteTransition(label = "thinking")
             .animateFloat(0f, 360f, infiniteRepeatable(tween(1_600, easing = LinearEasing)), label = "turn")
@@ -88,13 +91,25 @@ fun AlexCore(core: Core, scale: Float = 1f) = when (core) {
 }
 
 @Composable
-private fun Ring(@DrawableRes ring: Int, @DrawableRes light: Int?, span: Float, scale: Float, turn: () -> Float = { 0f }) {
+private fun Ring(
+    @DrawableRes ring: Int,
+    @DrawableRes light: Int?,
+    span: Float,
+    scale: Float,
+    zoom: () -> Float = { 1f },
+    turn: () -> Float = { 0f },
+) {
     val image = light?.let { ImageBitmap.imageResource(it) }
     Image(
         painterResource(ring), null,
         Modifier.size(240.dp * scale)
             .drawBehind { if (image != null) light(image, center, Size(span, span) * scale.dp.toPx()) }
-            .graphicsLayer { rotationZ = turn() },
+            .graphicsLayer {
+                val z = zoom()
+                scaleX = z
+                scaleY = z
+                rotationZ = turn()
+            },
     )
 }
 

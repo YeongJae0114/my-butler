@@ -46,7 +46,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -75,7 +77,7 @@ data class Quote(val name: String, val price: String, val change: Float?)
  * @property state the short English label, empty when unknown
  * @property basis which moment the prices are from
  */
-data class Market(val state: String, val basis: String, val quotes: List<Quote>)
+data class Market(val state: String, val basis: String, val quotes: List<Quote>, val weather: String? = null)
 
 /** Until the server has answered there are no numbers to show. */
 val NO_MARKET = Market("", "시황을 가져오지 못했어요", listOf("KOSPI", "NASDAQ", "USD/KRW", "NVDA").map { Quote(it, "—", null) })
@@ -83,8 +85,18 @@ val NO_MARKET = Market("", "시황을 가져오지 못했어요", listOf("KOSPI"
 /** The clock, day and night. Pressing it anywhere calls Alex; at night the first press only turns the light up. */
 @Composable
 fun IdleScreen(
-    now: ZonedDateTime, next: ZonedDateTime?, night: Boolean, market: Market, problem: SetupCheck?,
-    onPress: () -> Unit, onAlarms: () -> Unit, onFix: (SetupCheck) -> Unit,
+    now: ZonedDateTime,
+    next: ZonedDateTime?,
+    night: Boolean,
+    market: Market,
+    problem: SetupCheck?,
+    onPress: () -> Unit,
+    onAlarms: () -> Unit,
+    onFix: (SetupCheck) -> Unit,
+    connected: Boolean = false,
+    onBriefing: () -> Unit = {},
+    onHistory: () -> Unit = {},
+    onSettings: () -> Unit = {},
 ) {
     val (x, y) = pixelShift(now.hour * 60 + now.minute)
     val figures by animateColorAsState(if (night) Tone.dim else Tone.text, tween(800), label = "figures")
@@ -98,12 +110,30 @@ fun IdleScreen(
             .padding(start = 24.dp, end = 24.dp, top = if (wide) 8.dp else 16.dp, bottom = if (wide) 8.dp else 20.dp),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Row(shown.weight(1f), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                val date = stampText(now.toLocalDate())
-                Label(if (wide && problem == null && market.state.isNotEmpty()) "$date · ${market.state}" else date)
-                if (wide && problem == null) Text(mixed(market.basis), style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(shown.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    val date = stampText(now.toLocalDate())
+                    Label(if (wide && problem == null && market.state.isNotEmpty()) "$date · ${market.state}" else date)
+                    if (wide && market.weather != null) {
+                        Text(mixed(market.weather), style = Type.note, color = Tone.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (!wide && market.weather != null) {
+                    Text(mixed(market.weather), style = Type.note, color = Tone.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (wide && problem == null) {
+                    Text(mixed(market.basis), style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            AlarmBadge(next, now, if (night) Tone.dim else Tone.text, if (night) null else onAlarms)
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (!night && connected) {
+                    ClockActionPill("브리핑", onClick = onBriefing)
+                    ClockIconPill(R.drawable.ic_history, "브리핑·대화 기록", onClick = onHistory)
+                }
+                if (!night) {
+                    ClockIconPill(R.drawable.ic_settings, "설정", onClick = onSettings)
+                }
+                AlarmBadge(next, now, if (night) Tone.dim else Tone.text, if (night) null else onAlarms)
+            }
         }
         BigClock(now, Modifier.weight(1f).fillMaxWidth(), night, figures, if (night) FontWeight.Light else FontWeight.Normal)
         Box(shown) {
@@ -112,6 +142,31 @@ fun IdleScreen(
                 wide -> QuoteStrip(market.quotes)
                 else -> QuoteTable(market)
             }
+        }
+    }
+}
+
+@Composable
+private fun ClockActionPill(label: String, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick), Alignment.Center) {
+        Box(
+            Modifier.heightIn(min = 24.dp).border(1.dp, Tone.lineStrong, RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp),
+            Alignment.Center,
+        ) {
+            Text(label, color = Tone.text, style = Type.note, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ClockIconPill(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp, 48.dp).clickable(role = Role.Button, onClickLabel = label, onClick = onClick), Alignment.Center) {
+        Box(
+            Modifier.size(28.dp).border(1.dp, Tone.lineStrong, RoundedCornerShape(14.dp)),
+            Alignment.Center,
+        ) {
+            Image(painterResource(icon), label, Modifier.size(14.dp))
         }
     }
 }
@@ -201,14 +256,21 @@ fun Change(percent: Float, style: TextStyle, gap: Dp = 6.dp) {
 
 /** The wake-up screen: within five seconds the light rises from below. */
 @Composable
-fun RingingScreen(now: ZonedDateTime, test: Boolean, onStop: () -> Unit, onSnooze: () -> Unit) {
+fun RingingScreen(
+    now: ZonedDateTime,
+    test: Boolean,
+    onStop: () -> Unit,
+    onSnooze: () -> Unit,
+    label: String = "",
+    snoozeMinutes: Int = 5,
+) {
     val dawn = remember { Animatable(0f) }
     LaunchedEffect(Unit) { dawn.animateTo(1f, tween(5_000, easing = LinearOutSlowInEasing)) }
     val far = ImageBitmap.imageResource(if (wide) R.drawable.dawn_wide else R.drawable.dawn_wide_tall)
     val near = ImageBitmap.imageResource(if (wide) R.drawable.dawn_low else R.drawable.dawn_low_tall)
     val lying = wide
-    val greeting = if (test) "이렇게 깨워드릴게요" else "좋은 아침입니다"
-    val snooze = @Composable { modifier: Modifier -> if (!test) PressButton("+5 MIN", modifier, style = Type.data, fill = Tone.veil, onClick = onSnooze) }
+    val greeting = if (test) "이렇게 깨워드릴게요" else label.ifBlank { "좋은 아침입니다" }
+    val snooze = @Composable { modifier: Modifier -> if (!test) PressButton("+$snoozeMinutes MIN", modifier, style = Type.data, fill = Tone.veil, onClick = onSnooze) }
     val slide = @Composable { modifier: Modifier -> SlideToStop(if (test) "밀어서 그만 듣기" else "밀어서 알람 끄기", modifier, Tone.veil, onStop) }
     Column(
         Modifier.fillMaxSize().background(Color.Black)
@@ -257,6 +319,7 @@ private fun DrawScope.rise(light: ImageBitmap, width: Float, height: Float, abov
 @Composable
 fun SlideToStop(label: String, modifier: Modifier = Modifier, fill: Color = Color.Transparent, onStop: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(8.dp)
     BoxWithConstraints(
         modifier.height(58.dp).background(fill, shape).border(1.dp, Tone.lineStrong, shape).padding(5.dp)
@@ -292,7 +355,12 @@ fun SlideToStop(label: String, modifier: Modifier = Modifier, fill: Color = Colo
                     rememberDraggableState { delta -> scope.launch { at.snapTo((at.value + delta).coerceIn(0f, end)) } },
                     Orientation.Horizontal,
                     onDragStopped = {
-                        if (at.value > end * 0.92f) onStop() else at.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
+                        if (at.value > end * 0.92f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onStop()
+                        } else {
+                            at.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
+                        }
                     },
                 ),
         )

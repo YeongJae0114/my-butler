@@ -73,25 +73,34 @@ private val NO_BRIEFING = Talk(Core.Silent, "No briefing", "브리핑을\n가져
  * @param onHeard it was played to its end; [onDone]: stopped, or there is none
  */
 @Composable
-fun BriefingPlayer(next: ZonedDateTime?, now: ZonedDateTime, onAlarms: () -> Unit, onHeard: () -> Unit, onDone: () -> Unit) {
+fun BriefingPlayer(
+    next: ZonedDateTime?,
+    now: ZonedDateTime,
+    onAlarms: () -> Unit,
+    onHeard: () -> Unit,
+    onDone: () -> Unit,
+    forceRefresh: Boolean = false,
+    startIndex: Int = 0,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val speaker = remember { Speaker(context, scope) }
     DisposableEffect(Unit) { onDispose { speaker.close() } }
     var talk by remember { mutableStateOf(LOADING) }
     var parts by remember { mutableStateOf<List<BriefingPart>?>(null) }
-    var index by remember { mutableIntStateOf(0) }
+    var index by remember { mutableIntStateOf(startIndex) }
+    var replayTick by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        parts = Server.briefing()?.parts
+    LaunchedEffect(forceRefresh) {
+        parts = Server.briefing(forceRefresh = forceRefresh)?.parts
         if (parts == null) {
             talk = NO_BRIEFING
             delay(NOTICE_MS)
             onDone()
         }
     }
-    LaunchedEffect(parts, index, paused) {
+    LaunchedEffect(parts, index, paused, replayTick) {
         val part = (parts ?: return@LaunchedEffect).getOrNull(index)
         if (part == null) {
             onHeard()
@@ -112,10 +121,27 @@ fun BriefingPlayer(next: ZonedDateTime?, now: ZonedDateTime, onAlarms: () -> Uni
     if (list == null) {
         TalkScreen(talk, next, now, onAlarms) { onDone() }
     } else {
-        val part = list[index.coerceAtMost(list.lastIndex)]
+        val clamped = index.coerceIn(0, list.lastIndex)
+        val part = list[clamped]
         BriefingScreen(
-            index.coerceAtMost(list.lastIndex), list.size, clockText(now.hour, now.minute), part.caption, part.focus,
-            onPause = { paused = !paused }, onSkip = { index++ }, onStop = onDone, paused = paused,
+            clamped,
+            list.size,
+            clockText(now.hour, now.minute),
+            part.caption,
+            part.focus,
+            onPause = { paused = !paused },
+            onSkip = { paused = false; index = clamped + 1 },
+            onPrev = {
+                paused = false
+                if (clamped > 0) index = clamped - 1 else replayTick++
+            },
+            onJump = { target ->
+                paused = false
+                val nextIndex = target.coerceIn(0, list.lastIndex)
+                if (nextIndex == clamped) replayTick++ else index = nextIndex
+            },
+            onStop = onDone,
+            paused = paused,
         )
     }
 }

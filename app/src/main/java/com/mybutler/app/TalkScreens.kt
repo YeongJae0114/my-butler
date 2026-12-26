@@ -2,6 +2,9 @@ package com.mybutler.app
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,13 +18,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -83,11 +93,44 @@ val MORE = Talk(Core.Listening, "듣고 있어요", "더 궁금한 점이\n있�
 
 /** @param onButton called with the position of the pressed button; the last one is the main one */
 @Composable
-fun TalkScreen(talk: Talk, next: ZonedDateTime?, now: ZonedDateTime, onAlarms: () -> Unit, onButton: (Int) -> Unit) {
+fun TalkScreen(
+    talk: Talk,
+    next: ZonedDateTime?,
+    now: ZonedDateTime,
+    onAlarms: () -> Unit,
+    level: Float = 0f,
+    quickPrompts: List<String> = emptyList(),
+    onPrompt: (String) -> Unit = {},
+    onButton: (Int) -> Unit,
+) {
     val lying = wide
+    val haptic = LocalHapticFeedback.current
     val buttons = @Composable { modifier: Modifier ->
         talk.buttons.forEachIndexed { index, label ->
             PressButton(label, modifier, primary = talk.code && index == talk.buttons.lastIndex) { onButton(index) }
+        }
+    }
+    val chips = @Composable {
+        if (talk.core == Core.Listening && quickPrompts.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                quickPrompts.forEach { prompt ->
+                    val shape = RoundedCornerShape(18.dp)
+                    Box(
+                        Modifier.clip(shape).background(Tone.surface).border(1.dp, Tone.lineStrong, shape)
+                            .clickable(role = Role.Button) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrompt(prompt)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        Alignment.Center,
+                    ) {
+                        Text(prompt, style = Type.note, color = Tone.text, maxLines = 1)
+                    }
+                }
+            }
         }
     }
     TalkFrame(
@@ -97,9 +140,9 @@ fun TalkScreen(talk: Talk, next: ZonedDateTime?, now: ZonedDateTime, onAlarms: (
                 AlarmBadge(next, now, onClick = onAlarms)
             }
         },
-        core = { AlexCore(talk.core) },
+        core = { AlexCore(talk.core, level = level) },
         body = {
-            Column(Modifier.fillMaxWidth().padding(bottom = if (lying) 0.dp else if (talk.seconds != null) 32.dp else 48.dp)) {
+            Column(Modifier.fillMaxWidth().padding(bottom = if (lying) 0.dp else if (talk.seconds != null) 20.dp else 32.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (lying) talk.title.replace('\n', ' ') else talk.title, style = Type.title)
                     if (talk.typing) Spacer(Modifier.padding(start = 6.dp).size(2.dp, 28.dp).background(Tone.signal))
@@ -117,11 +160,14 @@ fun TalkScreen(talk: Talk, next: ZonedDateTime?, now: ZonedDateTime, onAlarms: (
                     }
                 }
             }
-            if (lying) {
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { waiting(Modifier.weight(1f)); buttons(Modifier) }
-            } else {
-                if (talk.seconds != null) waiting(Modifier.padding(bottom = 16.dp))
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { buttons(Modifier.weight(1f)) }
+            Column(Modifier.fillMaxWidth()) {
+                chips()
+                if (lying) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { waiting(Modifier.weight(1f)); buttons(Modifier) }
+                } else {
+                    if (talk.seconds != null) waiting(Modifier.padding(bottom = 12.dp))
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { buttons(Modifier.weight(1f)) }
+                }
             }
         },
     )
@@ -163,24 +209,53 @@ data class NewsFocus(val title: String, val body: String, val source: String, va
 /** Part [step] of [steps] of the briefing, counting from 0. */
 @Composable
 fun BriefingScreen(
-    step: Int, steps: Int, time: String, caption: String, focus: Focus?, onPause: () -> Unit, onSkip: () -> Unit, onStop: () -> Unit, paused: Boolean = false,
+    step: Int,
+    steps: Int,
+    time: String,
+    caption: String,
+    focus: Focus?,
+    onPause: () -> Unit,
+    onSkip: () -> Unit,
+    onStop: () -> Unit,
+    paused: Boolean = false,
+    onPrev: () -> Unit = {},
+    onJump: (Int) -> Unit = {},
 ) {
+    val haptic = LocalHapticFeedback.current
     val progress = @Composable {
-        Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "브리핑 ${steps}개 중 ${step + 1}번째" }, Arrangement.spacedBy(4.dp)) {
-            repeat(steps) { Spacer(Modifier.weight(1f).height(2.dp).background(if (it < step) Tone.muted else if (it == step) Tone.text else Tone.lineStrong)) }
+        Row(Modifier.fillMaxWidth().semantics { contentDescription = "브리핑 ${steps}개 중 ${step + 1}번째" }, Arrangement.spacedBy(4.dp)) {
+            repeat(steps) { idx ->
+                Box(
+                    Modifier.weight(1f).height(20.dp)
+                        .clickable(interactionSource = null, indication = null, onClickLabel = "${idx + 1}번째 파트로 이동") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onJump(idx)
+                        },
+                    Alignment.Center,
+                ) {
+                    Spacer(Modifier.fillMaxWidth().height(3.dp).background(if (idx < step) Tone.muted else if (idx == step) Tone.text else Tone.lineStrong))
+                }
+            }
         }
     }
     val controls = @Composable {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             AlexCore(if (paused) Core.Waiting else Core.Speaking, 0.7f)
             Spacer(Modifier.weight(1f))
+            IconButton(R.drawable.ic_prev, "이전으로") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onPrev()
+            }
             if (paused) IconButton(R.drawable.ic_play, "이어서 듣기", onPause) else IconButton(R.drawable.ic_pause, "잠시 멈추기", onPause)
-            IconButton(R.drawable.ic_skip, "다음으로", onSkip)
+            IconButton(R.drawable.ic_skip, "다음으로") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSkip()
+            }
         }
     }
     val base = Modifier.fillMaxSize().background(Color.Black)
     if (wide) {
-        Column(base.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp), Arrangement.spacedBy(18.dp)) {
+        Column(base.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp), Arrangement.spacedBy(12.dp)) {
             progress()
             Split(
                 Modifier.weight(1f),
@@ -189,9 +264,9 @@ fun BriefingScreen(
             )
         }
     } else {
-        Column(base.safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 24.dp)) {
+        Column(base.safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp)) {
             progress()
-            Box(Modifier.padding(top = 20.dp, bottom = 20.dp).height(100.dp), Alignment.Center) { controls() }
+            Box(Modifier.padding(top = 12.dp, bottom = 16.dp).height(100.dp), Alignment.Center) { controls() }
             Label(time, color = Tone.text)
             Text(caption, Modifier.padding(top = 8.dp), style = Type.title)
             Box(Modifier.weight(1f), Alignment.Center) { if (focus != null) FocusTall(focus) }
@@ -201,15 +276,23 @@ fun BriefingScreen(
 }
 
 @Composable
-fun AnswerScreen(question: String, answer: String, focus: Focus?, onQuiet: () -> Unit, onEnd: () -> Unit) {
-    val words = @Composable {
-        Column(Modifier.fillMaxWidth()) {
+fun AnswerScreen(
+    question: String,
+    answer: String,
+    focus: Focus?,
+    onQuiet: () -> Unit,
+    onEnd: () -> Unit,
+    onReplay: () -> Unit = {},
+) {
+    val words = @Composable { modifier: Modifier ->
+        Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text("“$question”", style = Type.body)
             Text(answer, Modifier.padding(top = 8.dp), style = Type.title)
         }
     }
     val buttons = @Composable {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            IconButton(R.drawable.ic_replay, "다시 듣기", onReplay)
             PressButton("그만 듣기", Modifier.weight(1f), onClick = onQuiet)
             PressButton("끝내기", Modifier.weight(1f), onClick = onEnd)
         }
@@ -218,17 +301,27 @@ fun AnswerScreen(question: String, answer: String, focus: Focus?, onQuiet: () ->
     if (wide) {
         Split(
             base.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp),
-            left = { AlexCore(Core.Speaking, 0.7f); words(); buttons() },
+            left = {
+                Box(Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "다음 질문하기", onClick = onQuiet)) {
+                    AlexCore(Core.Speaking, 0.7f)
+                }
+                words(Modifier.weight(1f, fill = false).padding(vertical = 8.dp))
+                buttons()
+            },
             right = { if (focus != null) FocusWide(focus, null) },
         )
     } else {
         Column(base.safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 24.dp)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                AlexCore(Core.Speaking, 0.7f)
+            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Box(Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "다음 질문하기", onClick = onQuiet)) {
+                    AlexCore(Core.Speaking, 0.7f)
+                }
                 Text("말하고 있어요", color = Tone.secondary, style = Type.strong)
             }
-            words()
-            Box(Modifier.weight(1f), Alignment.Center) { if (focus != null) FocusTall(focus) }
+            words(Modifier.weight(if (focus != null) 0.45f else 1f))
+            if (focus != null) {
+                Box(Modifier.weight(0.55f).padding(vertical = 8.dp), Alignment.Center) { FocusTall(focus) }
+            }
             buttons()
         }
     }

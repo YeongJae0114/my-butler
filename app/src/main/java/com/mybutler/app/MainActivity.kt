@@ -39,7 +39,7 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Screen { Welcome, Setup, Clock, Talk, Connect, Briefing, Alarms, Editor, VoiceSettings, Ringing }
+private enum class Screen { Welcome, Setup, Clock, Talk, Connect, Briefing, Alarms, Editor, VoiceSettings, Settings, History, Ringing }
 
 class MainActivity : ComponentActivity() {
     private var checks by mutableStateOf(emptyList<SetupCheck>())
@@ -60,18 +60,25 @@ class MainActivity : ComponentActivity() {
             var deleting by remember { mutableStateOf<Alarm?>(null) }
             var opening by remember { mutableStateOf(ASK) }
             var awake by rememberSaveable { mutableStateOf(false) }
+            var briefingRefresh by remember { mutableStateOf(false) }
+            var briefingStartIndex by remember { mutableStateOf(0) }
+            var returnTo by remember { mutableStateOf(Screen.Clock) }
             // Remembered, so the wording does not flip while the ringing screen fades out.
             var test by remember { mutableStateOf(false) }
+            var ringLabel by remember { mutableStateOf("") }
+            var ringSnoozeMinutes by remember { mutableStateOf(5) }
             val scope = rememberCoroutineScope()
             LaunchedEffect(ringing) {
                 ringing?.let {
                     test = it.test
+                    ringLabel = it.label
+                    ringSnoozeMinutes = it.snoozeMinutes
                     // Whatever was left open last night, the morning goes on at the clock.
                     if (!it.test) {
                         deleting = null
                         open = Screen.Clock
                         // Fetched while it rings, so that Alex can start talking as soon as it is stopped.
-                        if (Server.briefingDue(ZonedDateTime.now())) scope.launch { Server.briefing() }
+                        if (it.autoBriefing && Server.briefingDue(ZonedDateTime.now())) scope.launch { Server.briefing() }
                     }
                 }
             }
@@ -85,8 +92,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val stop = {
-                if (ringing?.test == false && Server.briefingDue(now)) {
+                val active = ringing
+                if (active != null && !active.test && active.autoBriefing && Server.briefingDue(now)) {
                     Server.briefingHeard(now)
+                    briefingRefresh = false
+                    briefingStartIndex = 0
                     open = Screen.Briefing
                 }
                 RingingService.stopRinging(this)
@@ -128,13 +138,22 @@ class MainActivity : ComponentActivity() {
             }
             val fix = { check: SetupCheck -> openSettings(this, check.fix) }
             val edit = { alarm: Alarm -> draft = alarm; open = Screen.Editor }
+            val previewAlarm = { volume: Int -> RingingService.start(this@MainActivity, volume, test = true) }
+            val nextVolume = { alarms.filter { it.nextAt != null }.minByOrNull { it.nextAt!! }?.volume ?: Alarm().volume }
+            val startBriefing = { refresh: Boolean, startAt: Int ->
+                briefingRefresh = refresh
+                briefingStartIndex = startAt
+                open = Screen.Briefing
+            }
             val back = {
                 when {
                     // A bedside clock has nowhere to go back to, and a ringing alarm must be stopped on purpose.
                     ringing != null -> Unit
                     deleting != null -> deleting = null
                     open == Screen.Welcome -> Unit
-                    open == Screen.Editor || open == Screen.VoiceSettings -> open = Screen.Alarms
+                    open == Screen.Editor -> open = Screen.Alarms
+                    open == Screen.VoiceSettings || open == Screen.Connect -> open = returnTo
+                    open == Screen.Setup -> open = if (Alarms.welcomed) returnTo else Screen.Clock
                     else -> open = Screen.Clock
                 }
             }
@@ -145,37 +164,49 @@ class MainActivity : ComponentActivity() {
                     transitionSpec = { fadeIn(tween(350, delayMillis = 150)) togetherWith fadeOut(tween(150)) }, label = "screen",
                 ) { shown ->
                     when (shown) {
-                        Screen.Welcome -> WelcomeScreen(checks) { Alarms.welcomed = true; open = Screen.Setup }
-                        Screen.Setup -> SetupScreen(checks, fix, onLater = { open = Screen.Clock }, onFirstAlarm = { edit(Alarm()) })
+                        Screen.Welcome -> WelcomeScreen(checks) { Alarms.welcomed = true; returnTo = Screen.Clock; open = Screen.Setup }
+                        Screen.Setup -> SetupScreen(checks, fix, onLater = { open = returnTo }, onFirstAlarm = { edit(Alarm()) })
                         Screen.Clock -> IdleScreen(
                             now, next, night, answer?.market(now) ?: NO_MARKET, checks.firstOrNull { !it.done } ?: NO_SERVER.takeIf { !connected },
                             onPress = { if (night) awake = true else { opening = ASK; open = Screen.Talk } },
-                            onAlarms = { open = Screen.Alarms }, onFix = { if (it === NO_SERVER) open = Screen.Connect else fix(it) },
+                            onAlarms = { open = Screen.Alarms },
+                            onFix = { if (it === NO_SERVER) { returnTo = Screen.Clock; open = Screen.Connect } else fix(it) },
+                            connected = connected,
+                            onBriefing = { startBriefing(false, 0) },
+                            onHistory = { open = Screen.History },
+                            onSettings = { open = Screen.Settings },
                         )
                         Screen.Talk -> if (connected) {
-                            Conversation(opening, next, now, onAlarms = { open = Screen.Alarms }, onDone = { open = Screen.Clock })
+                            Conversation(
+                                opening, next, now, onAlarms = { open = Screen.Alarms },
+                                onDone = { open = Screen.Clock },
+                                onBriefing = { startBriefing(false, 0) },
+                            )
                         } else {
-                            TalkScreen(NOT_CONNECTED, next, now, onAlarms = { open = Screen.Alarms }) { open = if (it == 0) Screen.Clock else Screen.Connect }
+                            TalkScreen(NOT_CONNECTED, next, now, onAlarms = { open = Screen.Alarms }) {
+                                if (it == 0) open = Screen.Clock else { returnTo = Screen.Clock; open = Screen.Connect }
+                            }
                         }
-                        Screen.Connect -> ConnectScreen(Server.address, Server::connect, onDone = { open = Screen.Clock }, onBack = back)
+                        Screen.Connect -> ConnectScreen(Server.address, Server::connect, onDone = { open = returnTo }, onBack = back)
                         Screen.Briefing -> BriefingPlayer(
                             next, now, onAlarms = { open = Screen.Alarms },
                             // Without the microphone the morning ends here instead of at a request for it.
                             onHeard = { opening = MORE; open = if (mayListen(this@MainActivity)) Screen.Talk else Screen.Clock },
                             onDone = { open = Screen.Clock },
+                            forceRefresh = briefingRefresh,
+                            startIndex = briefingStartIndex,
                         )
                         Screen.Alarms -> {
                             AlarmsScreen(
                                 alarms, next, now, onEdit = edit, onToggle = { alarm, on -> Alarms.setEnabled(alarm.id, on) },
                                 briefing = connected,
-                                onVoiceSettings = if (connected) ({ open = Screen.VoiceSettings }) else null,
+                                onVoiceSettings = if (connected) ({ returnTo = Screen.Alarms; open = Screen.VoiceSettings }) else null,
                                 onListen = {
                                     if (connected) {
-                                        open = Screen.Briefing
+                                        startBriefing(false, 0)
                                         return@AlarmsScreen
                                     }
-                                    val volume = alarms.filter { it.nextAt != null }.minByOrNull { it.nextAt!! }?.volume ?: Alarm().volume
-                                    RingingService.start(this@MainActivity, volume, test = true)
+                                    previewAlarm(nextVolume())
                                 },
                                 onBack = back,
                             )
@@ -184,15 +215,34 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Screen.VoiceSettings -> VoiceSettingsScreen(onBack = back)
+                        Screen.Settings -> SettingsScreen(
+                            connected = connected,
+                            serverAddress = Server.address,
+                            checksDone = checks.count { it.done },
+                            checksTotal = checks.size,
+                            onVoiceSettings = { returnTo = Screen.Settings; open = Screen.VoiceSettings },
+                            onRefreshBriefing = { startBriefing(true, 0) },
+                            onPreviewAlarm = { previewAlarm(nextVolume()) },
+                            onConnect = { returnTo = Screen.Settings; open = Screen.Connect },
+                            onSetup = { returnTo = Screen.Settings; open = Screen.Setup },
+                            onBack = back,
+                        )
+                        Screen.History -> HistoryScreen(
+                            now = now,
+                            onPlayBriefingAt = { idx -> startBriefing(false, idx) },
+                            onBack = back,
+                        )
                         Screen.Editor -> AlarmEditor(
                             draft, onChange = { draft = it },
                             // Asked over the list, where the alarm can be seen going away.
                             onDelete = { deleting = alarms.find { it.id == draft.id }; open = Screen.Alarms },
                             onSave = { Alarms.save(draft); open = Screen.Alarms },
                             onBack = back,
+                            onPreview = previewAlarm,
                         )
                         Screen.Ringing -> RingingScreen(
                             now, test, onStop = stop, onSnooze = { RingingService.snooze(this@MainActivity) },
+                            label = ringLabel, snoozeMinutes = ringSnoozeMinutes,
                         )
                     }
                 }

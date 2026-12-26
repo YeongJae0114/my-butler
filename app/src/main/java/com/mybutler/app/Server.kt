@@ -34,6 +34,8 @@ object Server {
     val market: StateFlow<MarketAnswer?> = answer.asStateFlow()
     private val connection = MutableStateFlow(false)
     private val loading = Mutex()
+    private val cachedBriefing = MutableStateFlow<Briefing?>(null)
+    val lastBriefing: StateFlow<Briefing?> = cachedBriefing.asStateFlow()
     private var latest: Briefing? = null
 
     /** False until an address and token have worked, and again once the server refuses the token. */
@@ -59,12 +61,18 @@ object Server {
     }
 
     /** Today's briefing, or null when it cannot be had. A second caller waits for the first instead of asking again. */
-    suspend fun briefing(): Briefing? = loading.withLock {
+    suspend fun briefing(forceRefresh: Boolean = false): Briefing? = loading.withLock {
         val token = prefs.getString(TOKEN, null) ?: return null
         val now = ZonedDateTime.now()
-        latest?.takeIf { it.date == now.toLocalDate() }?.let { return it }
+        if (!forceRefresh) {
+            latest?.takeIf { it.date == now.toLocalDate() }?.let { return it }
+        }
         // On the first call of a day the server may have to write it first.
-        val result = load(address, token, "briefing", 90_000) { latest = Briefing.fromJson(it, now) }
+        val path = if (forceRefresh) "briefing?refresh=true" else "briefing"
+        val result = load(address, token, path, 90_000) {
+            latest = Briefing.fromJson(it, now)
+            cachedBriefing.value = latest
+        }
         latest.takeIf { result == Result.Ok }
     }
 
@@ -180,7 +188,7 @@ data class ServerQuote(val name: String, val currency: String?, val price: Doubl
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
 
 /** The prices as the server sent them; [market] puts them into words for the moment they are looked at. */
-data class MarketAnswer(val session: String, val quotes: List<ServerQuote>) {
+data class MarketAnswer(val session: String, val quotes: List<ServerQuote>, val weatherSummary: String? = null) {
     fun market(now: ZonedDateTime): Market {
         val known = quotes.mapNotNull { it.asOf }
         val newest = known.maxOrNull()?.atZone(now.zone)
@@ -201,7 +209,7 @@ data class MarketAnswer(val session: String, val quotes: List<ServerQuote>) {
         return Market(state, basis, quotes.map { quote ->
             // A change belongs to its day: next to an old price it would be wrong.
             quote.shown(withChange = quote.asOf?.atZone(now.zone)?.isOld(now) == false)
-        })
+        }, weather = weatherSummary)
     }
 
     private fun ZonedDateTime.isOld(now: ZonedDateTime) = Duration.between(this, now) > Duration.ofMinutes(15)
@@ -209,7 +217,8 @@ data class MarketAnswer(val session: String, val quotes: List<ServerQuote>) {
     companion object {
         fun fromJson(text: String): MarketAnswer {
             val json = JSONObject(text)
-            return MarketAnswer(json.getString("session"), json.getJSONArray("quotes").objects().map(ServerQuote::fromJson))
+            val weather = json.optJSONObject("weather")?.optString("summary")?.takeIf { it.isNotBlank() }
+            return MarketAnswer(json.getString("session"), json.getJSONArray("quotes").objects().map(ServerQuote::fromJson), weather)
         }
     }
 }

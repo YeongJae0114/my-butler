@@ -31,7 +31,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-data class Ringing(val test: Boolean)
+data class Ringing(
+    val test: Boolean,
+    val label: String = "",
+    val snoozeMinutes: Int = 5,
+    val autoBriefing: Boolean = true,
+)
 
 /** Plays the chime, then the built-in alarm sound until stopped. Uses no network and no file outside the app. */
 class RingingService : Service() {
@@ -53,13 +58,19 @@ class RingingService : Service() {
             }
         }
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        val request = Ringing(test = intent?.getBooleanExtra(EXTRA_TEST, false) ?: false)
+        val request = Ringing(
+            test = intent?.getBooleanExtra(EXTRA_TEST, false) ?: false,
+            label = intent?.getStringExtra(EXTRA_LABEL).orEmpty(),
+            snoozeMinutes = intent?.getIntExtra(EXTRA_SNOOZE_MINUTES, 5)?.coerceIn(1, 30) ?: 5,
+            autoBriefing = intent?.getBooleanExtra(EXTRA_AUTO_BRIEFING, true) ?: true,
+        )
         val playing = state.value
         // A real alarm takes over from a test; a backup that arrives while already ringing changes nothing.
         if (playing == null || (playing.test && !request.test)) {
             state.value = request
             if (playing == null) ring()
             setVolume(intent?.getIntExtra(EXTRA_VOLUME, 100) ?: 100)
+            getSystemService(NotificationManager::class.java).notify(1, notification())
         }
         return START_NOT_STICKY
     }
@@ -143,17 +154,20 @@ class RingingService : Service() {
         )
         // Stopping in the app lets the briefing follow. On a locked phone that would ask for the PIN first, while the alarm goes on.
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val active = state.value
+        val title = active?.label?.takeIf { it.isNotBlank() } ?: "좋은 아침입니다"
+        val snoozeMins = active?.snoozeMinutes ?: 5
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(getColor(R.color.wake))
-            .setContentTitle("좋은 아침입니다")
+            .setContentTitle(title)
             .setContentText(LocalTime.now().let { "${clockText(it.hour, it.minute)} 알람이에요" })
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setContentIntent(openApp(this))
             .addAction(if (locked) action("끄기", ACTION_STOP) else Notification.Action.Builder(null, "끄기", MainActivity.stopAlarm(this)).build())
-            .addAction(action("5분 뒤에", ACTION_SNOOZE))
+            .addAction(action("${snoozeMins}분 뒤에", ACTION_SNOOZE))
             .apply { if (!quiet) setFullScreenIntent(openApp(this@RingingService), true) }
             .build()
     }
@@ -181,6 +195,9 @@ class RingingService : Service() {
         private const val ACTION_HUSH = "com.mybutler.app.HUSH"
         private const val EXTRA_VOLUME = "volume"
         private const val EXTRA_TEST = "test"
+        private const val EXTRA_LABEL = "label"
+        private const val EXTRA_SNOOZE_MINUTES = "snooze_minutes"
+        private const val EXTRA_AUTO_BRIEFING = "auto_briefing"
         private const val CHIME_MS = 4_000L
         private const val FADE_MS = 5_000L
         private const val FADE_STEPS = 50
@@ -192,9 +209,21 @@ class RingingService : Service() {
         private val state = MutableStateFlow<Ringing?>(null)
         val current: StateFlow<Ringing?> = state.asStateFlow()
 
-        fun start(context: Context, volume: Int, test: Boolean = false) {
+        fun start(
+            context: Context,
+            volume: Int,
+            test: Boolean = false,
+            label: String = "",
+            snoozeMinutes: Int = 5,
+            autoBriefing: Boolean = true,
+        ) {
             context.startForegroundService(
-                Intent(context, RingingService::class.java).putExtra(EXTRA_VOLUME, volume).putExtra(EXTRA_TEST, test),
+                Intent(context, RingingService::class.java)
+                    .putExtra(EXTRA_VOLUME, volume)
+                    .putExtra(EXTRA_TEST, test)
+                    .putExtra(EXTRA_LABEL, label)
+                    .putExtra(EXTRA_SNOOZE_MINUTES, snoozeMinutes)
+                    .putExtra(EXTRA_AUTO_BRIEFING, autoBriefing),
             )
         }
 

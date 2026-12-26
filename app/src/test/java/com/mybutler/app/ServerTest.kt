@@ -76,4 +76,15 @@ class ServerTest {
         assertNull(serverAddress("https://example.com/path"))
         assertNull(serverAddress(""))
     }
+
+    @Test
+    fun `reads weather summary and detects spoken briefing commands`() {
+        val withWeather = MarketAnswer.fromJson(
+            """{"session":"KR_OPEN","quotes":[],"weather":{"place":"서울 동작구","currentTemp":3,"lowTemp":-2,"highTemp":7,"summary":"서울 동작구 3° · -2° / 7°"}}""",
+        ).market(now)
+        assertEquals("서울 동작구 3° · -2° / 7°", withWeather.weather)
+        org.junit.Assert.assertTrue(isBriefingCommand("오늘 브리핑 해줘"))
+        org.junit.Assert.assertTrue(isBriefingCommand("오늘 브리핑"))
+        org.junit.Assert.assertFalse(isBriefingCommand("엔비디아 어때"))
+    }
 }

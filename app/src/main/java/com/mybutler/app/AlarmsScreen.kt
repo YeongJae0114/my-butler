@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
@@ -43,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -156,9 +158,20 @@ private fun AlarmRow(alarm: Alarm, now: ZonedDateTime, onToggle: (Boolean) -> Un
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Figures(clockText(alarm.hour, alarm.minute), 31.dp, color = if (alarm.enabled) Tone.text else Tone.muted, spacing = -0.03f)
+            Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.Bottom) {
+                Figures(clockText(alarm.hour, alarm.minute), 31.dp, color = if (alarm.enabled) Tone.text else Tone.muted, spacing = -0.03f)
+                if (alarm.label.isNotBlank()) {
+                    Text(alarm.label, Modifier.padding(bottom = 2.dp), color = if (alarm.enabled) Tone.secondary else Tone.muted, style = Type.note, maxLines = 1)
+                }
+            }
             val days = daysText(alarm.days)
-            Text(if (alarm.days.isEmpty()) "$days · ${dateText(alarm.upcoming(now).toLocalDate())}" else days, Modifier.padding(top = 12.dp), style = Type.note)
+            val base = if (alarm.days.isEmpty()) "$days · ${dateText(alarm.upcoming(now).toLocalDate())}" else days
+            val extras = buildList {
+                if (alarm.snoozeMinutes != 5) add("스누즈 ${alarm.snoozeMinutes}분")
+                if (!alarm.autoBriefing) add("브리핑 끔")
+            }
+            val detail = if (extras.isEmpty()) base else "$base · ${extras.joinToString(" · ")}"
+            Text(detail, Modifier.padding(top = 12.dp), style = Type.note)
         }
         Box(
             Modifier.height(48.dp).toggleable(alarm.enabled, role = Role.Switch, onValueChange = onToggle)
@@ -197,13 +210,25 @@ private val REPEATS = listOf(
 )
 
 @Composable
-fun AlarmEditor(draft: Alarm, onChange: (Alarm) -> Unit, onDelete: () -> Unit, onSave: () -> Unit, onBack: () -> Unit) {
+fun AlarmEditor(
+    draft: Alarm,
+    onChange: (Alarm) -> Unit,
+    onDelete: () -> Unit,
+    onSave: () -> Unit,
+    onBack: () -> Unit,
+    onPreview: (Int) -> Unit = {},
+) {
     val time = ZonedDateTime.now()
     val header = @Composable {
         BackHeader(if (draft.id == 0) "알람 추가" else "알람 수정", onBack) {
-            if (draft.id != 0) {
-                Box(Modifier.clickable(role = Role.Button, onClick = onDelete).heightIn(min = 48.dp).padding(start = 12.dp), Alignment.Center) {
-                    Text("지우기", style = Type.body)
+            Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Box(Modifier.clickable(role = Role.Button, onClick = { onPreview(draft.volume) }).heightIn(min = 48.dp).padding(horizontal = 8.dp), Alignment.Center) {
+                    Text("미리 듣기", style = Type.note, color = Tone.text)
+                }
+                if (draft.id != 0) {
+                    Box(Modifier.clickable(role = Role.Button, onClick = onDelete).heightIn(min = 48.dp).padding(start = 4.dp), Alignment.Center) {
+                        Text("지우기", style = Type.body)
+                    }
                 }
             }
         }
@@ -232,24 +257,83 @@ fun AlarmEditor(draft: Alarm, onChange: (Alarm) -> Unit, onDelete: () -> Unit, o
             }
         }
     }
+    val extras = @Composable {
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+                Text("알람 이름", style = Type.note)
+                BasicTextField(
+                    value = draft.label,
+                    onValueChange = { if (it.length <= 20) onChange(draft.copy(label = it)) },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "알람 이름" },
+                    textStyle = Type.body.copy(color = Tone.text),
+                    singleLine = true,
+                    cursorBrush = SolidColor(Tone.text),
+                    decorationBox = { field ->
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                .border(1.dp, Tone.lineStrong, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            Alignment.CenterStart,
+                        ) {
+                            if (draft.label.isEmpty()) Text("예: 출근, 주말 운동", style = Type.note)
+                            field()
+                        }
+                    },
+                )
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Text("스누즈 간격", Modifier.weight(1f), style = Type.note)
+                listOf(5, 10).forEach { mins ->
+                    Choice("${mins}분", draft.snoozeMinutes == mins, Modifier.width(72.dp), Role.RadioButton) {
+                        onChange(draft.copy(snoozeMinutes = mins))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                    Text("알람 후 브리핑 자동 재생", style = Type.strong)
+                    Text("끄면 주말·낮잠 알람처럼 소리만 울려요.", style = Type.note)
+                }
+                Box(
+                    Modifier.height(48.dp).toggleable(draft.autoBriefing, role = Role.Switch, onValueChange = { onChange(draft.copy(autoBriefing = it)) })
+                        .semantics { contentDescription = "알람 후 브리핑 자동 재생" },
+                    Alignment.Center,
+                ) { Image(painterResource(if (draft.autoBriefing) R.drawable.switch_on else R.drawable.switch_off), null) }
+            }
+        }
+    }
     val promise = @Composable { Text(mixed("${whenText(draft.nextAfter(time), time, weekday = true)}에 깨워드릴게요"), style = Type.strong) }
     val volume = @Composable { VolumeRuler(draft.volume) { onChange(draft.copy(volume = it)) } }
     val save = @Composable { PressButton("저장", Modifier.fillMaxWidth(), primary = true, onClick = onSave) }
     if (wide) {
-        Split(Modifier.page(), left = { header(); wheels(); promise() }, right = { repeats(); volume(); save() })
+        Split(
+            Modifier.page(),
+            left = { header(); wheels(); promise() },
+            right = {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
+                    repeats()
+                    volume()
+                    extras()
+                }
+                Gap(12.dp)
+                save()
+            },
+        )
     } else {
         Column(Modifier.page()) {
             header()
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // Spread out as in the design; on a short screen it scrolls instead.
-                Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight), Arrangement.SpaceEvenly) {
+                Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(vertical = 8.dp), Arrangement.spacedBy(20.dp)) {
                     wheels()
-                    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(24.dp)) { repeats(); volume() }
+                    repeats()
+                    volume()
+                    extras()
                 }
             }
-            Gap(16.dp)
+            Gap(12.dp)
             promise()
-            Gap(16.dp)
+            Gap(12.dp)
             save()
         }
     }
