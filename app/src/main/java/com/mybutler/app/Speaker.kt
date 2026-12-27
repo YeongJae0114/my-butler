@@ -127,11 +127,15 @@ internal fun buildWarmupDither(sampleRate: Int, channels: Int, durationMs: Int):
 
 /** Reads aloud with the voice the server sends, or else with the Korean voice built into the phone. */
 class Speaker(context: Context, private val scope: CoroutineScope) {
-    // On the alarm volume, like everything in this app: the media volume of a bedside phone may well be zero.
-    private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    // Use USAGE_MEDIA (not USAGE_ALARM) to bypass Samsung/Android's forced 1-2s alarm safety fade-in on the first syllable.
+    private val sound = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
     private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
     private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(sound).build()
     private var hasFocus = false
+    private var restoredMediaVolume: Int? = null
     private val ready = CompletableDeferred<Boolean>()
     private val engine = TextToSpeech(context.applicationContext) { ready.complete(it == TextToSpeech.SUCCESS) }
     private val fetched = mutableMapOf<String, Deferred<ByteArray?>>()
@@ -162,9 +166,24 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun ensureFocus() {
+        val manager = audioManager ?: return
         if (!hasFocus) {
-            audioManager?.requestAudioFocus(focusRequest)
+            manager.requestAudioFocus(focusRequest)
             hasFocus = true
+        }
+        // If a bedside phone has media volume muted at 0, mirror the current alarm volume ratio while Alex speaks.
+        if (restoredMediaVolume == null) {
+            val mediaVol = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (mediaVol == 0) {
+                val alarmVol = manager.getStreamVolume(AudioManager.STREAM_ALARM)
+                val alarmMax = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1)
+                val mediaMax = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val target = ((alarmVol.toFloat() / alarmMax) * mediaMax).toInt().coerceIn(1, mediaMax)
+                runCatching {
+                    manager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    restoredMediaVolume = 0
+                }
+            }
         }
     }
 
@@ -199,6 +218,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
             .setAudioAttributes(sound)
             .setAudioFormat(format)
             .setBufferSizeInBytes(bufferBytes)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
@@ -333,6 +353,10 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
 
     fun close() {
         engine.shutdown()
+        restoredMediaVolume?.let { previous ->
+            runCatching { audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, previous, 0) }
+            restoredMediaVolume = null
+        }
         if (hasFocus) {
             audioManager?.abandonAudioFocusRequest(focusRequest)
             hasFocus = false
@@ -354,8 +378,8 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         const val START_MS = 5_000L
         const val RETRY_DELAY_MS = 800L
         const val LONGEST_MS = 120_000L
-        const val WARMUP_MS = 350
-        const val TRAIL_MS = 150
+        const val WARMUP_MS = 180
+        const val TRAIL_MS = 120
         const val WRITE_CHUNK_BYTES = 4_096
     }
 }

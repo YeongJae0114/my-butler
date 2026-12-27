@@ -135,6 +135,10 @@ class MainActivity : ComponentActivity() {
             val dark = screen == Screen.Clock && night
             LaunchedEffect(screen, dark) {
                 setBrightness(if (screen == Screen.Ringing) 1f else if (dark) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+                volumeControlStream = when (screen) {
+                    Screen.Briefing, Screen.Talk, Screen.History, Screen.VoiceSettings -> AudioManager.STREAM_MUSIC
+                    else -> AudioManager.STREAM_ALARM
+                }
             }
             val fix = { check: SetupCheck -> openSettings(this, check.fix) }
             val edit = { alarm: Alarm -> draft = alarm; open = Screen.Editor }
