@@ -21,8 +21,8 @@ android {
         applicationId = "com.mybutler.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.4.3"
+        versionCode = 12
+        versionName = "0.4.4"
     }
 
     signingConfigs {

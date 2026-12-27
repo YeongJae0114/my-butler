@@ -82,7 +82,7 @@ data class Market(val state: String, val basis: String, val quotes: List<Quote>,
 /** Until the server has answered there are no numbers to show. */
 val NO_MARKET = Market("", "시황을 가져오지 못했어요", listOf("KOSPI", "NASDAQ", "USD/KRW", "NVDA").map { Quote(it, "—", null) })
 
-/** The clock, day and night. Pressing it anywhere calls Alex; at night the first press only turns the light up. */
+/** The clock, day and night. At night tapping anywhere wakes the display; by day only the explicit ask button opens listening. */
 @Composable
 fun IdleScreen(
     now: ZonedDateTime,
@@ -105,7 +105,10 @@ fun IdleScreen(
     val shown = Modifier.alpha(details).then(if (night) Modifier.clearAndSetSemantics {} else Modifier)
     Column(
         Modifier.fillMaxSize().background(Color.Black)
-            .clickable(interactionSource = null, indication = null, onClickLabel = if (night) "화면 밝히기" else "Alex 부르기", onClick = onPress)
+            .then(
+                if (night) Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "화면 밝히기", onClick = onPress)
+                else Modifier,
+            )
             .safeDrawingPadding().offset(x.dp, y.dp)
             .padding(start = 24.dp, end = 24.dp, top = if (wide) 8.dp else 16.dp, bottom = if (wide) 8.dp else 20.dp),
     ) {
@@ -125,6 +128,9 @@ fun IdleScreen(
                 }
             }
             Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (!night && wide) {
+                    ClockActionPill("묻기", onClick = onPress)
+                }
                 if (!night && connected) {
                     ClockActionPill("브리핑", onClick = onBriefing)
                     ClockIconPill(R.drawable.ic_history, "브리핑·대화 기록", onClick = onHistory)
@@ -136,6 +142,11 @@ fun IdleScreen(
             }
         }
         BigClock(now, Modifier.weight(1f).fillMaxWidth(), night, figures, if (night) FontWeight.Light else FontWeight.Normal)
+        if (!wide) {
+            Box(shown.fillMaxWidth().padding(bottom = 14.dp), Alignment.Center) {
+                AskAlexPill(enabled = !night, onClick = onPress)
+            }
+        }
         Box(shown) {
             when {
                 problem != null -> Problem(problem, enabled = !night) { onFix(problem) }
@@ -143,6 +154,23 @@ fun IdleScreen(
                 else -> QuoteTable(market)
             }
         }
+    }
+}
+
+@Composable
+private fun AskAlexPill(enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier.heightIn(min = 42.dp)
+            .background(Tone.surface, shape)
+            .border(1.dp, Tone.lineStrong, shape)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClickLabel = "Alex에게 묻기", onClick = onClick) else Modifier)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
+    ) {
+        Image(painterResource(R.drawable.ic_mic), null, Modifier.size(15.dp))
+        Text("Alex에게 묻기", style = Type.strong, color = Tone.text, maxLines = 1)
     }
 }
 
