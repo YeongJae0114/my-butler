@@ -8,6 +8,7 @@ import android.content.Intent
 class ButlerApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        RingingService.ensureChannels(this)
         Alarms.init(this)
         Server.init(this)
         HistoryStore.init(this)

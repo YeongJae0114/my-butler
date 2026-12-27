@@ -34,6 +34,7 @@ fun SettingsScreen(
     onPreviewAlarm: () -> Unit,
     onConnect: () -> Unit,
     onSetup: () -> Unit,
+    onDndSettings: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     Column(
@@ -76,8 +77,14 @@ fun SettingsScreen(
             onClick = onSetup,
         )
 
+        SettingsCard(
+            title = "방해 금지 예외 설정",
+            detail = "방해 금지 모드에서 Alex 알림·알람을 허용하도록 설정해요.",
+            onClick = onDndSettings,
+        )
+
         Gap(8.dp)
-        Text("Alex v0.4.2", style = Type.note, color = Tone.muted)
+        Text("Alex v0.4.3", style = Type.note, color = Tone.muted)
     }
 }
 

@@ -91,6 +91,7 @@ fun BriefingPlayer(
     var index by remember { mutableIntStateOf(startIndex) }
     var replayTick by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
+    var preparing by remember { mutableStateOf(true) }
 
     LaunchedEffect(forceRefresh) {
         parts = Server.briefing(forceRefresh = forceRefresh)?.parts
@@ -107,9 +108,12 @@ fun BriefingPlayer(
         } else if (!paused) {
             // ponytail: the phone's voice cannot pause inside a sentence, so going on repeats the part from its start.
             // Prepare the current part first so it always gets Google TTS priority before prefetching the next part.
+            preparing = true
             speaker.prepare(part.speech)
             parts?.getOrNull(index + 1)?.let { speaker.prepare(it.speech) }
-            if (!speaker.speak(part.speech)) delay(3_000L + part.speech.length * 120L)
+            val spoke = speaker.speak(part.speech) { preparing = false }
+            preparing = false
+            if (!spoke) delay(3_000L + part.speech.length * 120L)
             delay(BREATH_MS)
             index++
         }
@@ -142,9 +146,10 @@ fun BriefingPlayer(
             },
             onStop = onDone,
             paused = paused,
+            preparing = preparing,
         )
     }
 }
 
-private const val BREATH_MS = 700L
+private const val BREATH_MS = 350L
 private const val NOTICE_MS = 15_000L

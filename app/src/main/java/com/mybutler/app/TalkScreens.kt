@@ -220,6 +220,7 @@ fun BriefingScreen(
     paused: Boolean = false,
     onPrev: () -> Unit = {},
     onJump: (Int) -> Unit = {},
+    preparing: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val progress = @Composable {
@@ -240,7 +241,7 @@ fun BriefingScreen(
     }
     val controls = @Composable {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            AlexCore(if (paused) Core.Waiting else Core.Speaking, 0.7f)
+            AlexCore(if (paused) Core.Waiting else if (preparing) Core.Thinking else Core.Speaking, 0.7f)
             Spacer(Modifier.weight(1f))
             IconButton(R.drawable.ic_prev, "이전으로") {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

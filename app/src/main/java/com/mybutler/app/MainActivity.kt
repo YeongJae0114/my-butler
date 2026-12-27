@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
                         deleting = null
                         open = Screen.Clock
                         // Fetched while it rings, so that Alex can start talking as soon as it is stopped.
-                        if (it.autoBriefing && Server.briefingDue(ZonedDateTime.now())) scope.launch { Server.briefing() }
+                        if (it.autoBriefing && Server.briefingDue(ZonedDateTime.now())) scope.launch { Server.prefetchBriefing(partsCount = 2) }
                     }
                 }
             }
@@ -127,6 +128,9 @@ class MainActivity : ComponentActivity() {
             val answer by Server.market.collectAsState()
             // Not while the prices are hidden at night; the first look in the morning gets new ones.
             LaunchedEffect(connected, night) {
+                if (connected && !night) {
+                    launch { Server.prefetchBriefing(partsCount = 1) }
+                }
                 while (connected && !night) {
                     Server.refresh()
                     delay(MARKET_MS)
@@ -229,6 +233,9 @@ class MainActivity : ComponentActivity() {
                             onPreviewAlarm = { previewAlarm(nextVolume()) },
                             onConnect = { returnTo = Screen.Settings; open = Screen.Connect },
                             onSetup = { returnTo = Screen.Settings; open = Screen.Setup },
+                            onDndSettings = {
+                                openSettings(this@MainActivity, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                            },
                             onBack = back,
                         )
                         Screen.History -> HistoryScreen(

@@ -143,10 +143,13 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
     /** Fetches the voice for something that will be said soon, so that there is no gap. */
     fun prepare(text: String) = fetched.getOrPut(text) { scope.async { Server.speech(text) } }
 
-    fun clearCache() = fetched.clear()
+    fun clearCache() {
+        fetched.clear()
+        Server.clearSpeechCache()
+    }
 
     /** Returns when [text] has been spoken; false when it cannot be. Cancelling stops the voice. */
-    suspend fun speak(text: String): Boolean {
+    suspend fun speak(text: String, onPlaybackStart: () -> Unit = {}): Boolean {
         var audio = prepare(text).await()
         if (audio == null) {
             // Retry once on transient network/TTS hiccups so Android default TTS is only used when Google TTS truly fails.
@@ -156,11 +159,11 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
             if (audio != null) fetched[text] = CompletableDeferred(audio)
         }
         return withTimeoutOrNull(LONGEST_MS) {
-            if (audio != null && play(audio)) {
+            if (audio != null && play(audio, onPlaybackStart)) {
                 true
             } else {
                 Log.w("Speaker", "Google TTS unavailable; falling back to Android default TTS")
-                speakWithPhone(text)
+                speakWithPhone(text, onPlaybackStart)
             }
         } ?: false
     }
@@ -187,22 +190,22 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private suspend fun play(audio: ByteArray): Boolean {
+    private suspend fun play(audio: ByteArray, onPlaybackStart: () -> Unit): Boolean {
         ensureFocus()
         val wav = parseWavPcm(audio)
         return if (wav != null) {
-            playWavTrack(audio, wav)
+            playWavTrack(audio, wav, onPlaybackStart)
         } else {
             primeSpeakerAmp()
-            playWithMediaPlayer(audio)
+            playWithMediaPlayer(audio, onPlaybackStart)
         }
     }
 
     /**
-     * Direct AudioTrack PCM playback (same path as Android's built-in TTS) with a 350ms inaudible dither
+     * Direct AudioTrack PCM playback (same path as Android's built-in TTS) with a short inaudible dither
      * warm-up so the phone's speaker amp reaches full gain before the first syllable starts.
      */
-    private suspend fun playWavTrack(audio: ByteArray, wav: WavPcm): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun playWavTrack(audio: ByteArray, wav: WavPcm, onPlaybackStart: () -> Unit): Boolean = withContext(Dispatchers.IO) {
         val channelMask = if (wav.channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -226,6 +229,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
             if (track.state != AudioTrack.STATE_INITIALIZED) return@withContext false
             track.setVolume(AudioTrack.getMaxVolume())
             track.play()
+            onPlaybackStart()
 
             val warmup = buildWarmupDither(wav.sampleRate, wav.channels, WARMUP_MS)
             val start = trimLeadingSilenceOffset(audio, wav)
@@ -307,14 +311,17 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private suspend fun playWithMediaPlayer(audio: ByteArray): Boolean {
+    private suspend fun playWithMediaPlayer(audio: ByteArray, onPlaybackStart: () -> Unit): Boolean {
         val player = MediaPlayer()
         return try {
             suspendCancellableCoroutine { waiting ->
                 player.setAudioAttributes(sound)
                 player.setVolume(1.0f, 1.0f)
                 player.setDataSource(Recording(audio))
-                player.setOnPreparedListener { it.start() }
+                player.setOnPreparedListener {
+                    onPlaybackStart()
+                    it.start()
+                }
                 player.setOnCompletionListener { waiting.finish(true) }
                 player.setOnErrorListener { _, what, _ -> Log.w("Speaker", "Player error $what"); waiting.finish(false); true }
                 waiting.invokeOnCancellation { runCatching { player.stop() } }
@@ -328,7 +335,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private suspend fun speakWithPhone(text: String): Boolean {
+    private suspend fun speakWithPhone(text: String, onPlaybackStart: () -> Unit): Boolean {
         if (withTimeoutOrNull(START_MS) { ready.await() } != true || engine.setLanguage(Locale.KOREAN) < TextToSpeech.LANG_AVAILABLE) {
             Log.w("Speaker", "No Korean voice on this phone")
             return false
@@ -337,7 +344,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         return suspendCancellableCoroutine { waiting ->
             val id = UUID.randomUUID().toString()
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
+                override fun onStart(utteranceId: String?) { if (utteranceId == id) onPlaybackStart() }
                 override fun onDone(utteranceId: String?) { if (utteranceId == id) waiting.finish(true) }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) { if (utteranceId == id) waiting.finish(false) }
@@ -378,8 +385,8 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         const val START_MS = 5_000L
         const val RETRY_DELAY_MS = 800L
         const val LONGEST_MS = 120_000L
-        const val WARMUP_MS = 180
-        const val TRAIL_MS = 120
+        const val WARMUP_MS = 80
+        const val TRAIL_MS = 80
         const val WRITE_CHUNK_BYTES = 4_096
     }
 }

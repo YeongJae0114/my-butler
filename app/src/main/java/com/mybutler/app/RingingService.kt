@@ -145,13 +145,7 @@ class RingingService : Service() {
         // With the clock already on screen, a banner would only cover the wake-up screen.
         val quiet = MainActivity.onScreen
         val channel = if (quiet) QUIET_CHANNEL else CHANNEL
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            if (quiet) {
-                NotificationChannel(channel, "알람 (시계가 켜져 있을 때)", NotificationManager.IMPORTANCE_LOW)
-            } else {
-                NotificationChannel(channel, "알람", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) }
-            },
-        )
+        ensureChannels(this)
         // Stopping in the app lets the briefing follow. On a locked phone that would ask for the PIN first, while the alarm goes on.
         val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val active = state.value
@@ -208,6 +202,25 @@ class RingingService : Service() {
 
         private val state = MutableStateFlow<Ringing?>(null)
         val current: StateFlow<Ringing?> = state.asStateFlow()
+
+        /**
+         * Registers alarm channels eagerly at app startup with setBypassDnd(true) so Samsung One UI / Android
+         * lists Alex in "Do Not Disturb -> App notifications (exceptions)" even before the first alarm rings.
+         */
+        fun ensureChannels(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val alarmChannel = NotificationChannel(CHANNEL, "알람", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "방해 금지 모드에서도 울리는 알람 및 모닝 브리핑"
+                setSound(null, null)
+                setBypassDnd(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            val quietChannel = NotificationChannel(QUIET_CHANNEL, "알람 (시계가 켜져 있을 때)", NotificationManager.IMPORTANCE_LOW).apply {
+                setBypassDnd(true)
+            }
+            manager.createNotificationChannel(alarmChannel)
+            manager.createNotificationChannel(quietChannel)
+        }
 
         fun start(
             context: Context,
