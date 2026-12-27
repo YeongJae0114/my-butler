@@ -87,4 +87,32 @@ class ServerTest {
         org.junit.Assert.assertTrue(isBriefingCommand("오늘 브리핑"))
         org.junit.Assert.assertFalse(isBriefingCommand("엔비디아 어때"))
     }
+
+    @Test
+    fun `parses wav pcm header and trims leading silence`() {
+        val sampleRate = 24_000
+        val pcm = ByteArray(2000) // 1000 samples: first 600 silent, then audible
+        pcm[1200] = 0xE8.toByte() // 1000 little-endian
+        pcm[1201] = 0x03.toByte()
+        val wav = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + pcm.size)
+            .put("WAVE".toByteArray())
+            .put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(pcm.size)
+            .put(pcm)
+            .array()
+
+        val parsed = parseWavPcm(wav)
+        org.junit.Assert.assertNotNull(parsed)
+        assertEquals(24_000, parsed!!.sampleRate)
+        assertEquals(1, parsed.channels)
+        assertEquals(44, parsed.dataOffset)
+        assertEquals(2000, parsed.dataLength)
+
+        val trimmed = trimLeadingSilenceOffset(wav, parsed)
+        org.junit.Assert.assertTrue(trimmed > 44)
+        org.junit.Assert.assertTrue(trimmed < 44 + 1200)
+        assertNull(parseWavPcm("not a wav".toByteArray()))
+        assertEquals((sampleRate * 350 / 1000) * 2, buildWarmupDither(sampleRate, 1, 350).size)
+    }
 }
