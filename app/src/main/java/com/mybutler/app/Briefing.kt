@@ -111,8 +111,11 @@ fun BriefingPlayer(
             preparing = true
             speaker.prepare(part.speech)
             parts?.getOrNull(index + 1)?.let { speaker.prepare(it.speech) }
-            val spoke = speaker.speak(part.speech) { preparing = false }
-            preparing = false
+            val spoke = try {
+                speaker.speak(part.speech) { preparing = false }
+            } finally {
+                preparing = false
+            }
             if (!spoke) delay(3_000L + part.speech.length * 120L)
             delay(BREATH_MS)
             index++

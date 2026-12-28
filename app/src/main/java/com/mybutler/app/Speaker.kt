@@ -194,7 +194,7 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
         ensureFocus()
         val wav = parseWavPcm(audio)
         return if (wav != null) {
-            playWavTrack(audio, wav, onPlaybackStart)
+            playWavTrack(audio, wav, onPlaybackStart) || playWithMediaPlayer(audio, onPlaybackStart)
         } else {
             primeSpeakerAmp()
             playWithMediaPlayer(audio, onPlaybackStart)
@@ -217,19 +217,18 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
 
         val frameBytes = wav.channels * 2
         val bufferBytes = maxOf(minBuf * 2, (wav.sampleRate * frameBytes * 200) / 1000)
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(sound)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferBytes)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-
+        var track: AudioTrack? = null
         try {
+            track = AudioTrack.Builder()
+                .setAudioAttributes(sound)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
             if (track.state != AudioTrack.STATE_INITIALIZED) return@withContext false
             track.setVolume(AudioTrack.getMaxVolume())
             track.play()
-            onPlaybackStart()
+            withContext(Dispatchers.Main) { onPlaybackStart() }
 
             val warmup = buildWarmupDither(wav.sampleRate, wav.channels, WARMUP_MS)
             val start = trimLeadingSilenceOffset(audio, wav)
@@ -254,17 +253,19 @@ class Speaker(context: Context, private val scope: CoroutineScope) {
             true
         } catch (exception: Exception) {
             if (exception is kotlinx.coroutines.CancellationException) throw exception
-            Log.w("Speaker", "AudioTrack playback failed", exception)
+            Log.w("Speaker", "AudioTrack playback failed; falling back to MediaPlayer", exception)
             false
         } finally {
-            runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
-                    track.flush()
-                    track.stop()
+            track?.let { t ->
+                runCatching {
+                    if (t.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        t.pause()
+                        t.flush()
+                        t.stop()
+                    }
                 }
+                t.release()
             }
-            track.release()
         }
     }
 

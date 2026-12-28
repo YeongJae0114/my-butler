@@ -38,6 +38,7 @@ object Server {
     private val cachedBriefing = MutableStateFlow<Briefing?>(null)
     val lastBriefing: StateFlow<Briefing?> = cachedBriefing.asStateFlow()
     private val speechCache = ConcurrentHashMap<String, ByteArray>()
+    private val speechLocks = ConcurrentHashMap<String, Mutex>()
     private var latest: Briefing? = null
 
     /** False until an address and token have worked, and again once the server refuses the token. */
@@ -90,17 +91,21 @@ object Server {
     suspend fun speech(text: String): ByteArray? {
         speechCache[text]?.let { return it }
         val token = prefs.getString(TOKEN, null) ?: return null
-        return try {
-            val (code, audio) = withContext(Dispatchers.IO) {
-                request("$address/api/alex/speech", token, 45_000, JSONObject().put("text", text).toString())
+        val lock = speechLocks.computeIfAbsent(text) { Mutex() }
+        return lock.withLock {
+            speechCache[text]?.let { return@withLock it }
+            try {
+                val (code, audio) = withContext(Dispatchers.IO) {
+                    request("$address/api/alex/speech", token, 25_000, JSONObject().put("text", text).toString())
+                }
+                audio.takeIf { code == 200 }?.also {
+                    if (speechCache.size >= 32) speechCache.clear()
+                    speechCache[text] = it
+                }
+            } catch (exception: IOException) {
+                Log.w("Server", "No voice from the server", exception)
+                null
             }
-            audio.takeIf { code == 200 }?.also {
-                if (speechCache.size >= 32) speechCache.clear()
-                speechCache[text] = it
-            }
-        } catch (exception: IOException) {
-            Log.w("Server", "No voice from the server", exception)
-            null
         }
     }
 

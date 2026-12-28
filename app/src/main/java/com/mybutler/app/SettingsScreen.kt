@@ -84,7 +84,7 @@ fun SettingsScreen(
         )
 
         Gap(8.dp)
-        Text("Alex v0.4.4", style = Type.note, color = Tone.muted)
+        Text("Alex v0.4.5", style = Type.note, color = Tone.muted)
     }
 }
 
