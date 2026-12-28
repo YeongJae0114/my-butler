@@ -260,7 +260,7 @@ fun BriefingScreen(
             progress()
             Split(
                 Modifier.weight(1f),
-                left = { controls(); Text(caption, style = Type.title); SlideToStop("밀어서 끄기", Modifier.fillMaxWidth(), onStop = onStop) },
+                left = { controls(); Text(caption, style = Type.title); PressButton("끝내기", Modifier.fillMaxWidth(), onClick = onStop) },
                 right = { if (focus != null) FocusWide(focus, time) else Label(time, color = Tone.text) },
             )
         }
@@ -271,7 +271,7 @@ fun BriefingScreen(
             Label(time, color = Tone.text)
             Text(caption, Modifier.padding(top = 8.dp), style = Type.title)
             Box(Modifier.weight(1f), Alignment.Center) { if (focus != null) FocusTall(focus) }
-            SlideToStop("밀어서 끄기", Modifier.fillMaxWidth(), onStop = onStop)
+            PressButton("끝내기", Modifier.fillMaxWidth(), onClick = onStop)
         }
     }
 }

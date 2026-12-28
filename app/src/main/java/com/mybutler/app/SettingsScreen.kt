@@ -1,28 +1,44 @@
 package com.mybutler.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/** Unified bedside settings hub: voice, server connection, alarm preview, briefing refresh, and device checks. */
+private val NIGHT_OPTIONS = listOf(
+    23 to "23시",
+    0 to "0시",
+    1 to "1시",
+    -1 to "끄기",
+)
+
+/** Unified bedside settings hub: voice, night schedule, post-briefing behavior, server connection, and device checks. */
 @Composable
 fun SettingsScreen(
     connected: Boolean,
@@ -37,6 +53,9 @@ fun SettingsScreen(
     onDndSettings: () -> Unit = {},
     onBack: () -> Unit,
 ) {
+    val nightStartHour by AppPrefs.nightStartHour.collectAsState()
+    val askAfterBriefing by AppPrefs.askAfterBriefing.collectAsState()
+
     Column(
         Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
             .verticalScroll(rememberScrollState())
@@ -57,6 +76,58 @@ fun SettingsScreen(
                 detail = "서버 캐시를 갱신해 최신 날씨·시황·뉴스로 다시 생성해요.",
                 onClick = onRefreshBriefing,
             )
+            Row(
+                Modifier.fillMaxWidth()
+                    .border(1.dp, Tone.lineStrong, RoundedCornerShape(8.dp))
+                    .background(Tone.surface, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp), Arrangement.spacedBy(4.dp)) {
+                    Text("브리핑 후 자동 질문 대기", style = Type.strong, color = Tone.text)
+                    Text(
+                        if (askAfterBriefing) "브리핑이 끝나면 12초간 추가 질문을 들어요."
+                        else "브리핑이 끝나면 바로 시계 화면으로 돌아가요.",
+                        style = Type.note,
+                        color = Tone.secondary,
+                    )
+                }
+                Box(
+                    Modifier.height(48.dp)
+                        .toggleable(askAfterBriefing, role = Role.Switch, onValueChange = AppPrefs::setAskAfterBriefing)
+                        .semantics { contentDescription = "브리핑 후 자동 질문 대기" },
+                    Alignment.Center,
+                ) {
+                    Image(painterResource(if (askAfterBriefing) R.drawable.switch_on else R.drawable.switch_off), null)
+                }
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth()
+                .border(1.dp, Tone.lineStrong, RoundedCornerShape(8.dp))
+                .background(Tone.surface, RoundedCornerShape(8.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            Arrangement.spacedBy(10.dp),
+        ) {
+            Text("야간 모드 시작 시간", style = Type.strong, color = Tone.text)
+            Text("선택한 시간부터 아침 알람 전까지 시계가 어둡게 유지돼요.", style = Type.note, color = Tone.secondary)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                NIGHT_OPTIONS.forEach { (hour, label) ->
+                    val selected = nightStartHour == hour
+                    val shape = RoundedCornerShape(6.dp)
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 42.dp)
+                            .background(if (selected) Tone.text else Color.Transparent, shape)
+                            .border(1.dp, if (selected) Tone.text else Tone.lineStrong, shape)
+                            .clickable(role = Role.RadioButton) { AppPrefs.setNightStartHour(hour) },
+                        Alignment.Center,
+                    ) {
+                        Text(label, style = Type.strong, color = if (selected) Color.Black else Tone.secondary)
+                    }
+                }
+            }
         }
 
         SettingsCard(
@@ -84,7 +155,7 @@ fun SettingsScreen(
         )
 
         Gap(8.dp)
-        Text("Alex v0.4.5", style = Type.note, color = Tone.muted)
+        Text("Alex v0.4.6", style = Type.note, color = Tone.muted)
     }
 }
 

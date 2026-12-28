@@ -82,7 +82,7 @@ data class Market(val state: String, val basis: String, val quotes: List<Quote>,
 /** Until the server has answered there are no numbers to show. */
 val NO_MARKET = Market("", "시황을 가져오지 못했어요", listOf("KOSPI", "NASDAQ", "USD/KRW", "NVDA").map { Quote(it, "—", null) })
 
-/** The clock, day and night. At night tapping anywhere wakes the display; by day only the explicit ask button opens listening. */
+/** The clock, day and night. At night tapping anywhere wakes the display; by day only explicit action buttons open listening or briefing. */
 @Composable
 fun IdleScreen(
     now: ZonedDateTime,
@@ -97,8 +97,10 @@ fun IdleScreen(
     onBriefing: () -> Unit = {},
     onHistory: () -> Unit = {},
     onSettings: () -> Unit = {},
+    onRefreshMarket: () -> Unit = {},
 ) {
     val (x, y) = pixelShift(now.hour * 60 + now.minute)
+    val haptic = LocalHapticFeedback.current
     val figures by animateColorAsState(if (night) Tone.dim else Tone.text, tween(800), label = "figures")
     val details by animateFloatAsState(if (night) 0f else 1f, tween(800), label = "details")
     // At night the lines around the clock stay in place, only unseen, so that the figures do not move.
@@ -130,9 +132,9 @@ fun IdleScreen(
             Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 if (!night && wide) {
                     ClockActionPill("묻기", onClick = onPress)
+                    if (connected) ClockActionPill("브리핑", onClick = onBriefing)
                 }
                 if (!night && connected) {
-                    ClockActionPill("브리핑", onClick = onBriefing)
                     ClockIconPill(R.drawable.ic_history, "브리핑·대화 기록", onClick = onHistory)
                 }
                 if (!night) {
@@ -143,17 +145,51 @@ fun IdleScreen(
         }
         BigClock(now, Modifier.weight(1f).fillMaxWidth(), night, figures, if (night) FontWeight.Light else FontWeight.Normal)
         if (!wide) {
-            Box(shown.fillMaxWidth().padding(bottom = 14.dp), Alignment.Center) {
+            Row(
+                shown.fillMaxWidth().padding(bottom = 14.dp),
+                Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                Alignment.CenterVertically,
+            ) {
+                if (connected) {
+                    ClockPrimaryPill(label = "브리핑 듣기", enabled = !night, onClick = onBriefing)
+                }
                 AskAlexPill(enabled = !night, onClick = onPress)
             }
         }
-        Box(shown) {
+        Box(
+            shown.then(
+                if (!night && problem == null && connected) {
+                    Modifier.clickable(interactionSource = null, indication = null, onClickLabel = "시황 새로고침") {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onRefreshMarket()
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        ) {
             when {
                 problem != null -> Problem(problem, enabled = !night) { onFix(problem) }
                 wide -> QuoteStrip(market.quotes)
                 else -> QuoteTable(market)
             }
         }
+    }
+}
+
+@Composable
+private fun ClockPrimaryPill(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier.heightIn(min = 42.dp)
+            .background(Tone.surface, shape)
+            .border(1.dp, Tone.lineStrong, shape)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        Arrangement.spacedBy(8.dp),
+        Alignment.CenterVertically,
+    ) {
+        Text(label, style = Type.strong, color = Tone.text, maxLines = 1)
     }
 }
 

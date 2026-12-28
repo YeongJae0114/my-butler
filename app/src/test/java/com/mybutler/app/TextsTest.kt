@@ -20,6 +20,13 @@ class TextsTest {
         assertFalse(isNight(at("2026-12-23T07:30"), at("2026-12-24T07:30")))
         assertFalse(isNight(at("2026-12-23T07:00"), null))
         assertFalse(isNight(at("2026-12-23T08:00"), at("2026-12-23T13:00")))
+
+        // Custom start hours and night mode off
+        assertFalse(isNight(at("2026-12-22T23:30"), alarm, startHour = 0))
+        assertTrue(isNight(at("2026-12-23T00:05"), alarm, startHour = 0))
+        assertFalse(isNight(at("2026-12-23T00:30"), alarm, startHour = 1))
+        assertTrue(isNight(at("2026-12-23T01:05"), alarm, startHour = 1))
+        assertFalse(isNight(at("2026-12-23T02:00"), alarm, startHour = -1))
     }
 
     @Test

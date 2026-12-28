@@ -109,14 +109,16 @@ class MainActivity : ComponentActivity() {
                     stop()
                 }
             }
+            val nightStartHour by AppPrefs.nightStartHour.collectAsState()
+            val askAfterBriefing by AppPrefs.askAfterBriefing.collectAsState()
             val next = alarms.mapNotNull { it.nextAt }.minOrNull()?.let { Instant.ofEpochMilli(it).atZone(now.zone) }
-            val night = isNight(now.toLocalDateTime(), next?.toLocalDateTime()) && !awake
+            val night = isNight(now.toLocalDateTime(), next?.toLocalDateTime(), nightStartHour) && !awake
             val screen = if (ringing != null) Screen.Ringing else open
 
             LaunchedEffect(awake, open) {
-                if (open != Screen.Clock) {
-                    // Left open by mistake, a bright page would stay on all night.
-                    delay(if (open == Screen.Talk && !Server.connected.value) AWAKE_MS else EDITING_MS)
+                if (open != Screen.Clock && open != Screen.Briefing && !(open == Screen.Talk && Server.connected.value)) {
+                    // Left open by mistake, a bright editing/settings page would stay on all night.
+                    delay(if (open == Screen.Talk) AWAKE_MS else EDITING_MS)
                     deleting = null
                     open = Screen.Clock
                 } else if (awake) {
@@ -183,6 +185,7 @@ class MainActivity : ComponentActivity() {
                             onBriefing = { startBriefing(false, 0) },
                             onHistory = { open = Screen.History },
                             onSettings = { open = Screen.Settings },
+                            onRefreshMarket = { scope.launch { Server.refresh() } },
                         )
                         Screen.Talk -> if (connected) {
                             Conversation(
@@ -198,8 +201,14 @@ class MainActivity : ComponentActivity() {
                         Screen.Connect -> ConnectScreen(Server.address, Server::connect, onDone = { open = returnTo }, onBack = back)
                         Screen.Briefing -> BriefingPlayer(
                             next, now, onAlarms = { open = Screen.Alarms },
-                            // Without the microphone the morning ends here instead of at a request for it.
-                            onHeard = { opening = MORE; open = if (mayListen(this@MainActivity)) Screen.Talk else Screen.Clock },
+                            onHeard = {
+                                if (askAfterBriefing && mayListen(this@MainActivity)) {
+                                    opening = MORE
+                                    open = Screen.Talk
+                                } else {
+                                    open = Screen.Clock
+                                }
+                            },
                             onDone = { open = Screen.Clock },
                             forceRefresh = briefingRefresh,
                             startIndex = briefingStartIndex,
@@ -291,7 +300,7 @@ class MainActivity : ComponentActivity() {
             context, 0, Intent(context, MainActivity::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
 
-        private const val AWAKE_MS = 15_000L
+        private const val AWAKE_MS = 30_000L
         private const val MARKET_MS = 5 * 60_000L
         private const val EDITING_MS = 10 * 60_000L
 

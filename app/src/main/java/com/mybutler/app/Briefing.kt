@@ -66,7 +66,7 @@ fun ageText(moment: Instant, now: ZonedDateTime): String {
 }
 
 private val LOADING = Talk(Core.Thinking, "브리핑", "브리핑을\n준비하고 있어요", "오늘 처음이면 1분쯤 걸릴 수 있어요.", buttons = listOf("시계로"))
-private val NO_BRIEFING = Talk(Core.Silent, "No briefing", "브리핑을\n가져오지 못했어요", "인터넷과 서버를 확인해 주세요.", "알람은 그대로 울려요.", code = true, buttons = listOf("시계로"))
+private val NO_BRIEFING = Talk(Core.Silent, "No briefing", "브리핑을\n가져오지 못했어요", "인터넷과 서버를 확인해 주세요.", "알람은 그대로 울려요.", code = true, buttons = listOf("시계로", "다시 해보기"))
 
 /**
  * Loads today's briefing and reads it aloud, one part after the other. Without a voice the words stay long enough to read.
@@ -90,15 +90,15 @@ fun BriefingPlayer(
     var parts by remember { mutableStateOf<List<BriefingPart>?>(null) }
     var index by remember { mutableIntStateOf(startIndex) }
     var replayTick by remember { mutableIntStateOf(0) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
     var preparing by remember { mutableStateOf(true) }
 
-    LaunchedEffect(forceRefresh) {
-        parts = Server.briefing(forceRefresh = forceRefresh)?.parts
+    LaunchedEffect(forceRefresh, loadAttempt) {
+        talk = LOADING
+        parts = Server.briefing(forceRefresh = forceRefresh || loadAttempt > 0)?.parts
         if (parts == null) {
             talk = NO_BRIEFING
-            delay(NOTICE_MS)
-            onDone()
         }
     }
     LaunchedEffect(parts, index, paused, replayTick) {
@@ -126,7 +126,9 @@ fun BriefingPlayer(
 
     val list = parts
     if (list == null) {
-        TalkScreen(talk, next, now, onAlarms) { onDone() }
+        TalkScreen(talk, next, now, onAlarms) { button ->
+            if (button == 0) onDone() else loadAttempt++
+        }
     } else {
         val clamped = index.coerceIn(0, list.lastIndex)
         val part = list[clamped]

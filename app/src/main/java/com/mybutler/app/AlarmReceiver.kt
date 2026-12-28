@@ -9,6 +9,7 @@ class ButlerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         RingingService.ensureChannels(this)
+        AppPrefs.init(this)
         Alarms.init(this)
         Server.init(this)
         HistoryStore.init(this)

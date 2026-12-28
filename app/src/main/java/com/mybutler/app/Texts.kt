@@ -59,12 +59,16 @@ fun untilText(ring: ZonedDateTime, now: ZonedDateTime): String {
         .ifEmpty { "1분" }
 }
 
-/** Dark from 23:00 until this morning's alarm rings. Without one, until 07:00, or 05:00 once today's alarm has rung. */
-fun isNight(now: LocalDateTime, nextAlarm: LocalDateTime?): Boolean = when {
-    now.hour >= 23 -> true
-    now.hour >= 12 -> false
-    nextAlarm != null && nextAlarm < now.toLocalDate().atTime(12, 0) -> true
-    else -> now.hour < if (nextAlarm != null) 5 else 7
+/** Dark from [startHour] until this morning's alarm rings (or -1 to disable night mode). */
+fun isNight(now: LocalDateTime, nextAlarm: LocalDateTime?, startHour: Int = 23): Boolean {
+    if (startHour < 0) return false
+    if (startHour >= 12 && now.hour >= startHour) return true
+    if (now.hour >= 12) return false
+    if (startHour in 0..11 && now.hour < startHour) return false
+    return when {
+        nextAlarm != null && nextAlarm < now.toLocalDate().atTime(12, 0) -> true
+        else -> now.hour < if (nextAlarm != null) 5 else 7
+    }
 }
 
 /** Moves everything a little each minute, so no pixel shows the same thing all day. In dp. */
